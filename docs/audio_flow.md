@@ -171,17 +171,22 @@ one for a client that may not ask for audio start nothing.
 `handle_speak_synth()` runs on the agent bus thread, and that thread also
 forwards every bus message to the clients: hivemind-ovos-agent-plugin calls
 its handlers one at a time. So the handler only takes the request's place in
-the client's order, and `_answer_speak_synth()` synthesises and sends on a
-thread of its own (`SYNTH_ANSWER_WORKERS`, 4). Meanwhile the bus thread goes
-on forwarding the reply's next sentences and starting their prefetch. When
-`SYNTH_ANSWER_MAX_PENDING` (64) answers are already queued, the next one is
-answered on the bus thread.
+the client's order and records the request's languages for the next prefetch
+(`_remember_synth_lang()`), in arrival order. `_answer_speak_synth()`
+synthesises on a thread of its own (`SYNTH_ANSWER_WORKERS`, 4). Meanwhile the
+bus thread goes on forwarding the reply's next sentences and starting their
+prefetch. When `SYNTH_ANSWER_MAX_PENDING` (64) answers are already queued, the
+next one is answered on the bus thread.
 
 Answers leave in the order the client asked (`_take_synth_turn()`,
-`_wait_synth_turn()`, `_end_synth_turn()`). A later, shorter sentence is
-often ready first, but a satellite plays audio in the order it arrives. An
-answer waits for the client's earlier ones for at most `tts_join_timeout`. A
-request that fails is logged and lets the next one go.
+`_deliver_answer()`). A later, shorter sentence is often ready first, but a
+satellite plays audio in the order it arrives. An answer that is ready before
+the ones ahead of it is parked, and its thread goes back to work; whoever
+completes the answer ahead sends it. An answer still owed `tts_join_timeout`
+after it was asked lets the ones behind it go, and is sent when it comes. A
+request that fails is logged and lets the next one go. A file made for one
+request only (`_synth_private()`) is deleted once read (`_read_tts()`), or
+when its synthesis fails.
 
 ```
 OVOS skill → speak ──┬─ forwarded to the client ─→ client → speak:synth ─┐
