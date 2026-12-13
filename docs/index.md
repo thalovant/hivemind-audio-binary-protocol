@@ -1,0 +1,13 @@
+# hivemind-audio-binary-protocol (Thalovant fork)
+
+The audio binary protocol plugin for HiveMind-core: a hub hears a thin satellite's audio (STT), and speaks to it
+(TTS), over HiveMind binary frames. This fork carries Thalovant's builds, tagged `<upstream>+thalovant.N`, which
+thalovant/hivemind-runtime-image vendors ([hivemind-runtime-image: docs/hub-audio.md]).
+
+- [Audio flow](audio_flow.md): the three streaming modes, `AudioBinaryProtocol.handle_speak_synth`, and the TTS
+  prefetch (`handle_speak_prefetch`, `_synth_shared`, `SharedSynth`).
+- [Configuration](configuration.md): the `binary_protocol` block, including `tts_prefetch`,
+  `tts_prefetch_workers`, `tts_join_timeout` and `tts_result_ttl`.
+- [Operations](operations.md): choosing plugins, satellites, access keys.
+- [Quick facts](../QUICK_FACTS.md), [FAQ](../FAQ.md), [Audit](../AUDIT.md), [Suggestions](../SUGGESTIONS.md),
+  [Maintenance report](../MAINTENANCE_REPORT.md).
