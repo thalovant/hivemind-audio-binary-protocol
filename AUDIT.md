@@ -1,12 +1,16 @@
 # Audit
 
-## TTS prefetch (2026-12-12, tag 2.2.3a2+thalovant.1)
+## 2.2.3a2+thalovant.2 (2026-12-12)
 
-Tests: `pytest tests` 41 passed on 2026-12-12 (`tests/test_tts_prefetch.py` 15; 9 fail with the source reverted).
+Tests: `pytest tests` 52 passed, in six runs in a row (`tests/test_tts_prefetch.py` 22, `tests/test_stt_off_transport.py` 4).
 
 | Finding | Evidence |
 | --- | --- |
-| Known limit: `handle_speak_synth` runs on the agent bus thread; a request that joins a running synthesis holds that thread while it waits (it ran the whole synthesis there before) | `AudioBinaryProtocol.handle_speak_synth`; hivemind-ovos-agent-plugin `EventEmitter` is synchronous |
-| Known limit: a client whose `speak:synth` text differs from the reply (truncated, rewritten) gets no benefit and the sentence is synthesised twice | `_synth_key` (sentence hash); `tests/test_tts_prefetch.py::test_speak_is_synthesised_ahead_and_the_request_takes_it` |
-| Known limit: the language learned per client (`_synth_langs`) is kept for at most 256 peers and never cleared on disconnect | `_remember_synth_lang` |
-| Pre-existing: `ruff` F821 on `AudioReceiverProtocol` (an undefined name in a type hint) | `protocol.py` `AudioBinaryProtocol.hm_protocol` annotation |
+| Open: the hub sends a TTS WAV as Noise chunks of 65000 bytes (hivemind-bus-client `noise.py`, `CHUNK_SIZE`). The board can play nothing until the whole first chunk has arrived and been decrypted. That chunk holds 1.47 s of 22.05 kHz audio, so a typical sentence arrives whole before any of it plays | `NoiseTransport.send_message` in hivemind-bus-client; board `main/link.c` marker 3 handling |
+| Open: the WAV metadata (`utterance`, `lang`, `file_name`) is zlib-compressed whenever that is shorter (hivemind-bus-client `get_bitstring`, `compressed=None`). The board cannot read compressed metadata, so it matches audio to sentences by order only | `serialization.get_bitstring`; board `main/voice.c` `owed_replies` |
+| Open: `speak:b64_audio` still synthesises on the agent bus thread | `AudioBinaryProtocol.handle_speak_b64` |
+| Open: on the first `RAW_AUDIO` frame of a connection, `add_listener` loads the wake word model on the transport thread. Thalovant boards do not use `RAW_AUDIO` | `AudioBinaryProtocol.add_listener` |
+| Open: a request that gives up after `tts_join_timeout` synthesises into a `mkstemp` file, which is never deleted. This happens only on that path | `AudioBinaryProtocol._synth_private` |
+| Known limit: a client whose `speak:synth` text differs from the reply (truncated or rewritten) gets no benefit from the prefetch, and the sentence is synthesised twice | `_synth_key` (sentence hash) |
+| Known limit: the languages learned per client (`_synth_langs`) are kept for at most 256 peers and are not cleared on disconnect | `_remember_synth_lang` |
+| Pre-existing: `ruff` F821 on `AudioReceiverProtocol`, an undefined name in a type hint | `protocol.py`, `AudioBinaryProtocol.hm_protocol` annotation |
