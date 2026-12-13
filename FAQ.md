@@ -50,4 +50,5 @@ reconnected (about 2 s).
 phoonnx uses every core for one sentence. Two at once each took about twice as long, so the first sentence, the one
 the user waits for, came later. In a local timing with a processor-sharing stub (sentences of 0.40/0.20/0.30 s), the
 first sentence was sent at 758 ms with no limit and at 403 ms with one at a time. `SynthGate` runs the lowest order
-(the earliest sentence asked or prefetched) first. `tts_synth_concurrency` raises the limit.
+(the earliest sentence asked or prefetched) first, and waits up to 0.2 s for an earlier sentence whose thread is
+slower to arrive. `tts_synth_concurrency` raises the limit.

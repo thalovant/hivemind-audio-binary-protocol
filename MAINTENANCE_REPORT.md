@@ -1,5 +1,12 @@
 # Maintenance Report
 
+## 2026-12-13: the first sentence first, whichever thread starts first, `2.2.3a2+thalovant.3`
+
+- **Why:** the release build of hivemind-listener `core-5.3.10a1-20261213-r4` (thalovant/hivemind-runtime-image, run 49072818508) failed its in-image gate. Three sentences of one reply reached the stand-in TTS in the order 2, 1, 3. `SynthGate` gave a free slot to the lowest place *already waiting*. Two prefetch threads start together, and the second sentence's thread can get there first. A local build had passed: the race depends on timing.
+- **Fix (#74, commit `ff6fa88`):** places are reserved when a sentence is seen (`SynthGate.reserve`, on the bus thread). A free slot waits up to `SYNTH_ORDER_GRACE` (0.2 s) for a lower place still on its way. Every holder takes its turn or gives the place back (`release`), including when it joins another synthesis or takes a finished one. A place that misses its grace is not waited for again.
+- **Verification:** `pytest tests` 67 passed, three runs in a row. With the source reverted, the 4 new tests fail; one of them makes the first sentence's thread 50 ms late, as the release build did.
+- **Transparency Report:** AI model Claude Opus 5.5 (`claude-opus-5-5`) in Claude Code. Actions: read the failed gate, wrote the fix and its tests, cherry-picked it here, bumped `VERSION_LOCAL`, updated these files. Oversight: no human has reviewed the code.
+
 ## 2026-12-13: second review round and one synthesis at a time, `2.2.3a2+thalovant.2`
 
 - **Why:** CodeRabbit left 4 more findings on #74, and the earlier "later sentences in parallel may slow sentence 1" question was open.
