@@ -28,7 +28,8 @@ voice's (`TTS._get_ctxt`, from the session); the other is the dialog transformer
 ## Can the board play a reply's sentences out of order?
 
 Not from this plugin: `handle_speak_synth` gives each request a ticket on the agent bus thread, in arrival order,
-and `_answer_speak_synth` sends only after the client's earlier answers (`_wait_synth_turn`). The board does not
+and `_deliver_answer` sends an answer only after the client's earlier ones. A ready answer waits parked, without
+holding a thread; an answer still owed `tts_join_timeout` after it was asked lets the next ones go. The board does not
 read the WAV metadata (it is often compressed), so it relies on that order.
 
 ## Does a sentence being synthesised hold up the hub?
@@ -43,3 +44,10 @@ writes every connection.
 `recognizer_loop:transcribe.response` with `"transcriptions": []` and `"error": "stt_failed"`. Before
 `thalovant.2`, the exception reached hivemind-core, which closed the connection with 1011, and the board
 reconnected (about 2 s).
+
+## Why are a reply's sentences synthesised one at a time?
+
+phoonnx uses every core for one sentence. Two at once each took about twice as long, so the first sentence, the one
+the user waits for, came later. In a local timing with a processor-sharing stub (sentences of 0.40/0.20/0.30 s), the
+first sentence was sent at 758 ms with no limit and at 403 ms with one at a time. `SynthGate` runs the lowest order
+(the earliest sentence asked or prefetched) first. `tts_synth_concurrency` raises the limit.

@@ -1,5 +1,13 @@
 # Maintenance Report
 
+## 2026-12-13: second review round and one synthesis at a time, `2.2.3a2+thalovant.2`
+
+- **Why:** CodeRabbit left 4 more findings on #74, and the earlier "later sentences in parallel may slow sentence 1" question was open.
+- **One synthesis at a time (#74, commit `cb62042`):** phoonnx uses every core for one sentence, so sentences synthesised together each take longer. `SynthGate` lets one synthesis run at a time (`tts_synth_concurrency`, 1), the lowest order first: a reply's sentences are ordered as they are prefetched or asked. Local timing with a processor-sharing stub (the CPU split between running syntheses), 3 sentences of 0.40/0.20/0.30 s emitted at 0/150/300 ms, 40 ms round trip. Audio sent: dev 442/684/985 ms; `thalovant.1` (r3) 402/803/904 ms; the answer pool with no limit 758/758/903 ms; one at a time 403/604/904 ms.
+- **Second review round (#74, commit `2f3948b`, doc fixed by `8c3728d`):** a ready answer waiting for the client's earlier ones is parked and its thread freed (`_deliver_answer`, `_flush_answers`); an answer still owed `tts_join_timeout` after it was asked lets the next go (`_give_up_on`). A pool whose `submit` raised after queuing answers once. The request's languages are recorded on the bus thread, in arrival order. A request's private file is deleted once read, or when its synthesis fails (`_read_tts`, `_discard_private`). `2f3948b` also wrote one doc paragraph thousands of times into `docs/audio_flow.md` (11 MB); `8c3728d` restored the page. This branch carries the clean page.
+- **Verification:** `pytest tests` 60 passed.
+- **Transparency Report:** AI model Claude Opus 5.5 (`claude-opus-5-5`) in Claude Code. Actions: wrote the gate, the review fixes, their tests and docs, ran the local timing, replied to the 4 CodeRabbit comments on #74, cherry-picked onto this branch and updated these files. Oversight: the owner asked to check the PR comments again; no human has reviewed the code. The timings are local stubs, not hub measurements.
+
 ## 2026-12-12: review fixes and latency, `2.2.3a2+thalovant.2` (not built, not rolled)
 
 - **Why:** the owner asked to speed up the protocol and to review the PR comments. CodeRabbit left 3 findings on #74. No human has reviewed it. #72 (the automated Release 2.2.3a2 PR) has one CodeRabbit note: review skipped, bot author.
