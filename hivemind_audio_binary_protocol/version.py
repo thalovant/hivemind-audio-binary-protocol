@@ -6,7 +6,12 @@ VERSION_ALPHA = 2
 # END_VERSION_BLOCK
 
 
+# Thalovant's build of this release: upstream 2.2.3a2 plus the TTS prefetch
+# (JarbasHiveMind/hivemind-audio-binary-protocol, feat/tts-prefetch).
+VERSION_LOCAL = "thalovant.1"
+
 __version__ = (
     f"{VERSION_MAJOR}.{VERSION_MINOR}.{VERSION_BUILD}"
     + (f"a{VERSION_ALPHA}" if VERSION_ALPHA else "")
+    + (f"+{VERSION_LOCAL}" if VERSION_LOCAL else "")
 )
