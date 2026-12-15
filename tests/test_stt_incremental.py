@@ -112,6 +112,8 @@ class StubSTT:
         self.gate = threading.Event()
         self.gate.set()
         self.fail_calls: set = set()
+        self.empty_calls: set = set()
+        self.slow_calls: dict = {}  # call number -> seconds to hold
         self._lock = threading.Lock()
 
     def transcribe(self, audio, lang=None):
@@ -119,8 +121,12 @@ class StubSTT:
             self.calls.append(len(audio.frame_data))
             n = len(self.calls)
         assert self.gate.wait(10), "test gate never opened"
+        if n in self.slow_calls:
+            time.sleep(self.slow_calls[n])
         if n in self.fail_calls:
             raise ConnectionError("the STT server answered 503")
+        if n in self.empty_calls:
+            return [("  ", 1.0)]
         return [(f"heard {len(audio.frame_data)}", 1.0)]
 
 
@@ -137,7 +143,7 @@ def make_proto(stt: StubSTT, config: dict = None, tts=None) -> AudioBinaryProtoc
         agent_protocol=agent,
         plugins=PluginOptions(wakeword="dummy", tts=tts or MagicMock(), stt=stt, vad=MagicMock()),
         config={"hotwords": {"dummy": {"module": "stub"}}, "stt_incremental": True,
-                "tts_prefetch": False, **(config or {})},
+                "tts_prefetch": False, "stt_incremental_langs": "*", **(config or {})},
     )
     proto.hm_protocol = MagicMock()
     return proto
@@ -548,3 +554,171 @@ def test_a_speculation_is_never_given_half_a_sample(proto, stt):
         board.upload(proto, question(), lang=lang)
     settle(proto)
     assert stt.calls and all(n % 2 == 0 for n in stt.calls)
+
+
+# -- which questions are followed, and when to stop ---------------------------------------------------------------
+
+@pytest.mark.parametrize("config, lang, followed", [
+    ({"stt_incremental_langs": ["fr", "en"]}, "fr-FR", True),
+    ({"stt_incremental_langs": ["fr", "en"]}, "fr_CA", True),
+    ({"stt_incremental_langs": ["fr", "en"]}, "EN-us", True),
+    ({"stt_incremental_langs": ["fr", "en"]}, "uk-UA", False),
+    ({"stt_incremental_langs": ["fr", "en"]}, "et-EE", False),
+    ({"stt_incremental_langs": "de, sv"}, "sv-SE", True),
+    ({"stt_incremental_langs": "de, sv"}, "fr-FR", False),
+    ({"stt_incremental_langs": "*"}, "uk-UA", True),
+    ({"stt_incremental_langs": ["fr", "*"]}, "et-EE", True),
+])
+def test_only_the_languages_on_the_list_are_followed(config, lang, followed):
+    stt = StubSTT()
+    proto = make_proto(stt, config)
+    try:
+        board = Board()
+        pcm = question()
+        board.upload(proto, pcm, lang=lang)
+        settle(proto)
+        (reply,) = board.replies()
+        if followed:
+            assert stt.calls[0] < len(pcm) and proto._incremental.stats["hits"] == 1
+        else:
+            assert stt.calls == [len(pcm)], "a language that is not on the list was transcribed early"
+            assert proto._incremental.stats["language_off"] == 1 and proto._incremental.stats["hits"] == 0
+        assert reply.data["transcriptions"][0][0] == f"heard {stt.calls[-1]}"
+    finally:
+        proto.stop_incremental()
+
+
+def test_with_a_list_a_stream_that_names_no_language_is_not_followed():
+    stt = StubSTT()
+    proto = make_proto(stt, {"stt_incremental_langs": ["fr"]})
+    try:
+        board = Board()
+        pcm = question()
+        board.upload(proto, pcm, metadata={"sample_rate": 16000, "sample_width": 2})
+        settle(proto)
+        assert stt.calls == [len(pcm)]
+    finally:
+        proto.stop_incremental()
+
+
+def test_a_speculation_that_hears_nothing_is_replaced_by_the_whole_transcription(stt):
+    stt.empty_calls = {1}
+    proto = make_proto(stt)
+    try:
+        board = Board()
+        pcm = question()
+        board.upload(proto, pcm)
+        settle(proto)
+        assert board.replies()[0].data["transcriptions"][0][0] == f"heard {len(pcm)}"
+        assert proto._incremental.stats["empty"] == 1
+    finally:
+        proto.stop_incremental()
+
+
+def test_the_end_of_an_upload_stops_waiting_for_a_slow_speculation_and_transcribes_whole(stt):
+    stt.slow_calls = {1: 1.5}
+    proto = make_proto(stt, {"stt_incremental_wait_ms": 150, "stt_incremental_slow_ms": 10_000})
+    try:
+        board = Board()
+        pcm = question()
+        started = time.monotonic()
+        board.upload(proto, pcm)
+        settle(proto)
+        assert time.monotonic() - started < 1.0, "the answer waited for the slow speculation"
+        assert board.replies()[0].data["transcriptions"][0][0] == f"heard {len(pcm)}"
+        assert proto._incremental.stats["failed"] == 1
+    finally:
+        proto.stop_incremental()
+
+
+def test_a_slow_recogniser_switches_speculations_off_for_a_while(stt):
+    stt.slow_calls = {1: 0.15}
+    proto = make_proto(stt, {"stt_incremental_slow_ms": 50, "stt_incremental_cooldown_s": 0.6})
+    try:
+        board = Board()
+        pcm = question()
+        board.upload(proto, pcm)
+        settle(proto)
+        assert proto._incremental.stats["hits"] == 1  # the slow speculation still answered that turn
+
+        board.upload(proto, pcm)
+        settle(proto)
+        assert stt.calls[-1] == len(pcm), "a speculation started while the recogniser was backing off"
+        assert proto._incremental.stats["backed_off"] >= 1
+
+        time.sleep(0.7)
+        board.upload(proto, pcm)
+        settle(proto)
+        assert stt.calls[-1] < len(pcm), "speculations did not come back after the cool-down"
+    finally:
+        proto.stop_incremental()
+
+
+def test_a_failing_recogniser_switches_speculations_off_too(stt):
+    stt.fail_calls = {1}
+    proto = make_proto(stt, {"stt_incremental_cooldown_s": 30})
+    try:
+        board = Board()
+        pcm = question()
+        board.upload(proto, pcm)
+        settle(proto)
+        board.upload(proto, pcm)
+        settle(proto)
+        assert len(stt.calls) == 3 and stt.calls[2] == len(pcm), "a second speculation started right after a failure"
+    finally:
+        proto.stop_incremental()
+
+
+def test_a_short_question_does_not_start_a_speculation_when_the_minimum_is_longer(stt):
+    proto = make_proto(stt, {"stt_incremental_min_audio_ms": 5000})
+    try:
+        board = Board()
+        pcm = question()
+        board.upload(proto, pcm)
+        settle(proto)
+        assert stt.calls == [len(pcm)] and proto._incremental.stats["speculations"] == 0
+    finally:
+        proto.stop_incremental()
+
+
+def test_the_language_list_can_come_from_the_environment(monkeypatch):
+    monkeypatch.setenv("HIVEMIND_AUDIO_STT_INCREMENTAL_LANGS", "fr, de")
+    stt = StubSTT()
+    proto = make_proto(stt, {"stt_incremental_langs": None})
+    try:
+        assert proto._incremental.langs == frozenset({"fr", "de"})
+        board = Board()
+        pcm = question()
+        board.upload(proto, pcm, lang="uk-UA")
+        settle(proto)
+        assert stt.calls == [len(pcm)]
+    finally:
+        proto.stop_incremental()
+
+
+@pytest.mark.parametrize("lang, followed", [("en-US", True), ("fr-FR", True), ("de-DE", True), ("ru-RU", False), ("et-EE", False)])
+def test_without_a_list_only_the_proven_languages_are_followed(lang, followed):
+    assert set(incremental.PROVEN_LANGS) >= {"en", "fr", "de"} and not set(incremental.PROVEN_LANGS) & {"ru", "et"}
+    stt = StubSTT()
+    proto = make_proto(stt, {"stt_incremental_langs": None})
+    try:
+        board = Board()
+        pcm = question()
+        board.upload(proto, pcm, lang=lang)
+        settle(proto)
+        assert (stt.calls[0] < len(pcm)) is followed
+    finally:
+        proto.stop_incremental()
+
+
+def test_by_default_a_question_shorter_than_a_second_is_transcribed_whole(stt):
+    proto = make_proto(stt)
+    try:
+        board = Board()
+        short = quiet(0.2) + speech(0.4) + quiet(0.30, seed=3)  # 0.6 s of audio before its quiet starts
+        board.upload(proto, short)
+        settle(proto)
+        assert stt.calls == [len(short)] and proto._incremental.stats["speculations"] == 0
+        assert incremental.DEFAULT_MIN_AUDIO_MS == 1000
+    finally:
+        proto.stop_incremental()

@@ -47,6 +47,12 @@ The plugin is configured under the `binary_protocol` key in
 | `stt_incremental_quiet_ms` | Default `140`. Quiet that starts a speculative transcription. |
 | `stt_incremental_max_speculations` | Default `2`. Speculative transcriptions one upload may start. |
 | `stt_incremental_max_tail_ms` | Default `500`. Most audio that may follow the transcribed audio and still count as quiet. |
+| `stt_incremental_min_audio_ms` | Default `1000`. Audio needed before a speculation starts. |
+| `stt_incremental_langs` | Default `incremental.PROVEN_LANGS`: cs da de en fr sl uk (environment `HIVEMIND_AUDIO_STT_INCREMENTAL_LANGS`). Languages, by primary subtag, whose uploads are followed; a list or a comma separated string; `*` for all. |
+| `stt_incremental_wait_ms` | Default `2500`. Longest the end of an upload waits for its speculation before transcribing whole. |
+| `stt_incremental_slow_ms` | Default `1200`. A speculation slower than this, or one that fails, switches speculations off. |
+| `stt_incremental_cooldown_s` | Default `30`. Seconds speculations stay off after a slow or failed one. |
+| `stt_incremental_max_pending` | Default `4`. Speculations in flight across all connections. |
 | `tts_prefetch_workers` | Default `2`. Threads that synthesise ahead. |
 | `tts_synth_concurrency` | Default `1`. Syntheses this hub runs at once, in the order their sentences were seen. phoonnx uses every core it has, so a second synthesis at the same time only slows the reply's first sentence. |
 | `tts_join_timeout` | Default `30`. Seconds a request waits for a synthesis of the same sentence already running before it synthesises into a file of its own, and for the client's earlier answers before it is sent out of order. |

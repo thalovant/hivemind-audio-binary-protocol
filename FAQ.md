@@ -69,5 +69,19 @@ word. The speculation is decoded on audio that lacks the last chunks of quiet. M
 
 ## Does `stt_incremental` cost recogniser load?
 
-Yes: each speculation is one more transcription request, and one that is not used when the person paused
-mid-sentence. `IncrementalSTT.stats` (`speculations`, `hits`) counts them.
+Yes, a little. A speculation that is used replaces the one-shot request, so the extra requests are the speculations
+that are thrown away (the person paused mid-sentence, or noise made the end not quiet). With the defaults, on made-up
+speech in 15 languages: 1.13 requests per turn in a quiet room, 1.55 with babble at 10 dB, 1.86 with pink noise at
+5 dB, 1.51 over all three, and about 1.3 times the audio seconds decoded. A trace-driven queue model (service time of
+a request fitted on a laptop CPU, scaled to 0.4 s for a 3 s turn) shows the median answer after the close
+improving by 75 to 160 ms at up to 30% utilisation, and a queue that grows without bound once the one-shot load alone
+is above about 65% (1.5 times the requests). Guards: `stt_incremental_slow_ms` / `stt_incremental_cooldown_s` stop
+speculating after a slow or failed one, `stt_incremental_max_pending` bounds the speculations in flight, and
+`stt_incremental_wait_ms` stops waiting for one. `IncrementalSTT.stats` counts them.
+
+## Which languages does `stt_incremental` follow?
+
+The ones in `stt_incremental_langs`, by default `incremental.PROVEN_LANGS` (cs da de en fr sl uk): the languages whose
+word error rate rose by at most one point, with 95% confidence, over 120 made-up turns each. es, it, nl, pl, pt and sv
+are not proven yet (their intervals reach +1.0 to +2.3) and ru is +0.95 [0.0, +2.1]; `*` follows every language.
+

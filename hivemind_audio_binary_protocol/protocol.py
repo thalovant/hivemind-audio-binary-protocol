@@ -35,8 +35,10 @@ from ovos_simple_listener import SimpleListener, ListenerCallbacks
 from ovos_utils.fakebus import FakeBus
 from ovos_utils.log import LOG
 
-from hivemind_audio_binary_protocol.incremental import (DEFAULT_MAX_SPECULATIONS, DEFAULT_MAX_TAIL_MS,
-                                                        DEFAULT_QUIET_MS, IncrementalSTT, Speculation,
+from hivemind_audio_binary_protocol.incremental import (DEFAULT_COOLDOWN_SECONDS, DEFAULT_MAX_SPECULATIONS,
+                                                        DEFAULT_MAX_TAIL_MS, DEFAULT_MIN_AUDIO_MS,
+                                                        DEFAULT_QUIET_MS, DEFAULT_SLOW_MS, DEFAULT_WAIT_SECONDS,
+                                                        MAX_PENDING_SPECULATIONS, PROVEN_LANGS, IncrementalSTT, Speculation,
                                                         install_tap, remove_tap)
 from hivemind_audio_binary_protocol.transformers import (AudioTransformersService,
                                                          DialogTransformersService,
@@ -569,9 +571,35 @@ class AudioBinaryProtocol(BinaryDataHandlerProtocol):
             self._decode_audio,
             quiet_ms=int(cfg.get("stt_incremental_quiet_ms", DEFAULT_QUIET_MS)),
             max_speculations=int(cfg.get("stt_incremental_max_speculations", DEFAULT_MAX_SPECULATIONS)),
-            max_tail_ms=int(cfg.get("stt_incremental_max_tail_ms", DEFAULT_MAX_TAIL_MS)))
+            max_tail_ms=int(cfg.get("stt_incremental_max_tail_ms", DEFAULT_MAX_TAIL_MS)),
+            min_audio_ms=int(cfg.get("stt_incremental_min_audio_ms", DEFAULT_MIN_AUDIO_MS)),
+            langs=self._incremental_langs(cfg),
+            max_pending=int(cfg.get("stt_incremental_max_pending", MAX_PENDING_SPECULATIONS)),
+            wait_seconds=float(cfg.get("stt_incremental_wait_ms", DEFAULT_WAIT_SECONDS * 1000)) / 1000.0,
+            slow_ms=int(cfg.get("stt_incremental_slow_ms", DEFAULT_SLOW_MS)),
+            cooldown_seconds=float(cfg.get("stt_incremental_cooldown_s", DEFAULT_COOLDOWN_SECONDS)))
         install_tap(self._incremental)
         LOG.info("stt_incremental is on: a question is transcribed when its audio goes quiet, before its upload ends")
+
+    @staticmethod
+    def _incremental_langs(cfg: Dict[str, Any]) -> List[str]:
+        """The languages ``stt_incremental`` follows.
+
+        Args:
+            cfg: The plugin's config block.
+
+        Returns:
+            ``stt_incremental_langs`` (a list or comma separated string, or env
+            ``HIVEMIND_AUDIO_STT_INCREMENTAL_LANGS``); ``PROVEN_LANGS`` when none is given; an empty list, which
+            follows every language, for ``*``.
+        """
+        langs = cfg.get("stt_incremental_langs") or os.environ.get("HIVEMIND_AUDIO_STT_INCREMENTAL_LANGS", "")
+        if isinstance(langs, str):
+            langs = langs.split(",")
+        langs = [str(x).strip() for x in langs if str(x).strip()]
+        if "*" in langs:
+            return []
+        return langs or list(PROVEN_LANGS)
 
     def stop_incremental(self) -> None:
         """Stop following uploads (used by tests and when the protocol is torn down)."""
@@ -1347,6 +1375,11 @@ class AudioBinaryProtocol(BinaryDataHandlerProtocol):
             incremental = self._incremental
             try:
                 out = incremental.result(spec)
+                if not any((text or "").strip() for text, _ in (out[0] or [])):
+                    # parakeet sometimes returns nothing for a prefix that ends right after the speech
+                    incremental.stats["empty"] += 1
+                    LOG.warning("stt_incremental: the speculation heard nothing, transcribing whole")
+                    return self._decode_audio(bin_data, sample_rate, sample_width, lang)
                 LOG.info(f"stt_incremental: used the transcription started "
                          f"{incremental.head_start(spec, len(bin_data) - len(spec.audio))} ms before the upload ended")
                 return out

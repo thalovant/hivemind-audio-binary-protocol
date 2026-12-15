@@ -26,7 +26,7 @@ import time
 import zlib
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Set
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set
 
 from hivemind_bus_client.message import HiveMindBinaryPayloadType
 from hivemind_core.protocol import HiveMindClientConnection
@@ -47,7 +47,7 @@ DEFAULT_QUIET_MS = 140
 #: Speculative transcriptions one upload may start; a question with long pauses does not flood the recogniser.
 DEFAULT_MAX_SPECULATIONS = 2
 #: Audio that must have arrived before a speculation is worth it (ms).
-DEFAULT_MIN_AUDIO_MS = 400
+DEFAULT_MIN_AUDIO_MS = 1000
 #: Most audio that may follow the speculated prefix and still count as "only quiet" (ms).
 DEFAULT_MAX_TAIL_MS = 500
 #: The floor is this fraction of the way up the sorted levels seen so far (0 = the quietest level).
@@ -60,8 +60,22 @@ DEFAULT_SPEECH_RATIO = 3.0
 DEFAULT_WORKERS = 2
 #: Speculations waiting for a thread; beyond this none is started.
 MAX_PENDING_SPECULATIONS = 4
+
+#: A speculation that takes longer than this (the recogniser is slow or busy) counts as slow; see ``slow_ms``.
+DEFAULT_SLOW_MS = 1200
+
+#: Languages (primary subtags) whose speculative transcription raised the word error rate by no more than one point,
+#: with 95% confidence (upper end of the interval), over 40 made-up sentences, 3 noise conditions, 3 speaker
+#: factors: 120 turns each. ``stt_incremental_langs`` replaces it; ``*`` follows every language.
+PROVEN_LANGS = ("cs", "da", "de", "en", "fr", "sl", "uk")
+
+#: Uploads between two log lines with the counters.
+STATS_EVERY = 50
+
+#: Seconds speculations stay off after the recogniser answered slowly or failed.
+DEFAULT_COOLDOWN_SECONDS = 30.0
 #: How long a finished upload waits for its speculative transcription before it transcribes on its own (s).
-DEFAULT_WAIT_SECONDS = 20.0
+DEFAULT_WAIT_SECONDS = 2.5
 #: A stream that has not moved for this long is forgotten (s).
 STREAM_TTL = 120.0
 #: Audio kept per stream (bytes): 5 minutes at 16 kHz, 16 bit. A longer stream is not followed.
@@ -238,6 +252,7 @@ class _Stream:
     specs: List[Speculation] = field(default_factory=list)
     armed: bool = True  # a new speculation may start (sound came back since the last one)
     complete: bool = False  # the upload's last chunk is in
+    ignored: bool = False  # the upload is not followed (its language is not on the list); only its end is watched
     touched: float = field(default_factory=time.monotonic)
 
 
@@ -256,7 +271,12 @@ class IncrementalSTT:
                  max_tail_ms: int = DEFAULT_MAX_TAIL_MS,
                  quiet_ratio: float = DEFAULT_QUIET_RATIO,
                  speech_ratio: float = DEFAULT_SPEECH_RATIO,
-                 workers: int = DEFAULT_WORKERS) -> None:
+                 workers: int = DEFAULT_WORKERS,
+                 langs: Optional[Iterable[str]] = None,
+                 max_pending: int = MAX_PENDING_SPECULATIONS,
+                 wait_seconds: float = DEFAULT_WAIT_SECONDS,
+                 slow_ms: int = DEFAULT_SLOW_MS,
+                 cooldown_seconds: float = DEFAULT_COOLDOWN_SECONDS) -> None:
         """
         Args:
             transcribe: ``(audio, sample_rate, sample_width, lang)`` to whatever the final transcription returns.
@@ -267,6 +287,12 @@ class IncrementalSTT:
             quiet_ratio: See ``QuietTracker``.
             speech_ratio: See ``QuietTracker``.
             workers: Threads for speculations.
+            langs: Languages (primary subtags, ``fr`` for ``fr-FR``) whose uploads are followed. Empty or ``None``
+                follows every language; a stream whose metadata carries no language is then not followed.
+            max_pending: Speculations in flight across all uploads.
+            wait_seconds: Longest an upload's end waits for its speculation before it is transcribed whole.
+            slow_ms: A speculation slower than this, or one that failed, switches speculations off.
+            cooldown_seconds: How long they stay off.
         """
         self._transcribe = transcribe
         self.quiet_ms = quiet_ms
@@ -275,13 +301,20 @@ class IncrementalSTT:
         self.max_tail_ms = max_tail_ms
         self.quiet_ratio = quiet_ratio
         self.speech_ratio = speech_ratio
+        self.langs = frozenset(_primary_lang(x) for x in (langs or ()) if x)
+        self.max_pending = max_pending
+        self.wait_seconds = wait_seconds
+        self.slow_ms = slow_ms
+        self.cooldown_seconds = cooldown_seconds
+        self._off_until = 0.0
         self._pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="stt-spec")
         self._lock = threading.Lock()
         self._streams: Dict[str, _Stream] = {}
         self._pending = 0
         #: Counts for the operator: how uploads ended (never anything said).
         self.stats: Dict[str, int] = {"streams": 0, "speculations": 0, "hits": 0, "speech_again": 0,
-                                      "not_followed": 0, "failed": 0, "head_start_ms_total": 0}
+                                      "not_followed": 0, "failed": 0, "head_start_ms_total": 0,
+                                      "language_off": 0, "backed_off": 0, "empty": 0}
 
     # -- the transport thread -------------------------------------------------------------------------------
 
@@ -311,8 +344,17 @@ class IncrementalSTT:
             if md.get("sample_rate", SAMPLE_RATE) != SAMPLE_RATE or md.get("sample_width", SAMPLE_WIDTH) != SAMPLE_WIDTH:
                 return
             stream = _Stream(header, QuietTracker(self.quiet_ratio, self.speech_ratio), seen=header.audio_offset)
+            if self.langs and _primary_lang(md.get("lang")) not in self.langs:
+                stream.ignored = True
+                self.stats["language_off"] += 1
             self._streams[peer] = stream
             self.stats["streams"] += 1
+            if self.stats["streams"] % STATS_EVERY == 0:
+                LOG.info(f"stt_incremental: {self.stats}")  # counts only, nothing said
+        if stream.ignored:
+            stream.seen = len(frame)
+            stream.touched = time.monotonic()
+            return
         new = bytes(frame[stream.seen:])
         if not new:
             return
@@ -337,7 +379,10 @@ class IncrementalSTT:
             stream.armed = True
         if not (stream.armed and tracker.quiet_ms >= self.quiet_ms and len(stream.specs) < self.max_speculations):
             return
-        if len(stream.audio) < self.min_audio_ms * SAMPLE_RATE * SAMPLE_WIDTH // 1000 or self._pending >= MAX_PENDING_SPECULATIONS:
+        if len(stream.audio) < self.min_audio_ms * SAMPLE_RATE * SAMPLE_WIDTH // 1000 or self._pending >= self.max_pending:
+            return
+        if time.monotonic() < self._off_until:
+            self.stats["backed_off"] += 1
             return
         stream.armed = False
         audio = bytes(stream.audio[:len(stream.audio) - len(stream.audio) % SAMPLE_WIDTH])  # whole samples only
@@ -349,11 +394,17 @@ class IncrementalSTT:
         stream.specs.append(Speculation(audio, future))
 
     def _run(self, audio: bytes, lang: Optional[str]) -> Any:
+        started = time.monotonic()
+        failed = True
         try:
-            return self._transcribe(audio, SAMPLE_RATE, SAMPLE_WIDTH, lang)
+            out = self._transcribe(audio, SAMPLE_RATE, SAMPLE_WIDTH, lang)
+            failed = False
+            return out
         finally:
             with self._lock:
                 self._pending -= 1
+                if failed or (time.monotonic() - started) * 1000 > self.slow_ms:
+                    self._off_until = time.monotonic() + self.cooldown_seconds
 
     # -- the end of the upload ------------------------------------------------------------------------------
 
@@ -369,7 +420,7 @@ class IncrementalSTT:
             A speculation whose audio is the upload's beginning and only quiet follows it.
         """
         stream = self._streams.pop(peer, None)
-        if stream is None:
+        if stream is None or stream.ignored:
             return None
         if not stream.specs:
             self.stats["not_followed"] += 1
@@ -405,9 +456,15 @@ class IncrementalSTT:
             return False
         return stream.tracker.is_quiet(bin_data[seen:])
 
-    def result(self, spec: Speculation, timeout: float = DEFAULT_WAIT_SECONDS) -> Any:
-        """The speculation's transcription; raises what it raised, or ``TimeoutError``."""
-        out = spec.future.result(timeout=timeout)
+    def result(self, spec: Speculation, timeout: Optional[float] = None) -> Any:
+        """The speculation's transcription; raises what it raised, or ``TimeoutError``.
+
+        Args:
+            spec: What ``take`` returned.
+            timeout: Seconds to wait; ``wait_seconds`` when ``None``. After a timeout the upload is transcribed
+                whole and the speculation's result is ignored.
+        """
+        out = spec.future.result(timeout=self.wait_seconds if timeout is None else timeout)
         self.stats["hits"] += 1
         return out
 
@@ -435,6 +492,11 @@ class IncrementalSTT:
     def shutdown(self) -> None:
         """Stop the speculation threads."""
         self._pool.shutdown(wait=False, cancel_futures=True)
+
+
+def _primary_lang(lang: Any) -> str:
+    """``fr`` for ``fr-FR``, ``fr_CA`` or ``FR``; an empty string for no language."""
+    return str(lang or "").replace("_", "-").split("-")[0].strip().lower()
 
 
 # -- seeing the chunks arrive --------------------------------------------------------------------------------

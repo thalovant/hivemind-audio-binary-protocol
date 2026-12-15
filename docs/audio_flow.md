@@ -135,7 +135,22 @@ A hit answers the satellite with the same message, in the same order, as the one
 long pause inside it can start up to `stt_incremental_max_speculations` speculations; the ones not used are paid
 for and thrown away. Audio transformers in the config switch the feature off (they may change the audio or pick
 the language from all of it). `IncrementalSTT.stats` counts how uploads ended (`hits`, `speech_again`,
-`not_followed`, `failed`); nothing said is logged.
+`not_followed`, `failed`, `empty`, `language_off`, `backed_off`); nothing said is logged, and the counters are
+written to the log every 50 uploads.
+
+Which questions are followed and when the feature steps aside:
+
+- `stt_incremental_langs` (environment `HIVEMIND_AUDIO_STT_INCREMENTAL_LANGS`, a list or a comma separated string)
+  names the languages whose uploads are followed, by primary subtag (`fr` stands for `fr-FR` and `fr_CA`). An
+  upload whose metadata names another language, or none, is transcribed whole. The default is the list in
+  `incremental.PROVEN_LANGS`; `*` follows every language.
+- A speculation that returns no text is not used: the upload is transcribed whole (`empty`).
+- The end of the upload waits at most `stt_incremental_wait_ms` for its speculation; after that the upload is
+  transcribed whole and the speculation's answer is ignored (`failed`).
+- A speculation that fails or takes longer than `stt_incremental_slow_ms` switches speculations off for
+  `stt_incremental_cooldown_s` (`backed_off` counts the uploads that were not followed in that time), and
+  `stt_incremental_max_pending` bounds the speculations in flight across the hub. Whatever the recogniser does, an
+  upload costs its one-shot request at worst.
 
 ## STT handle request (one-shot + bus injection)
 
