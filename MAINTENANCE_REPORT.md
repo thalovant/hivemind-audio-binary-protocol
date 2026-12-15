@@ -1,6 +1,6 @@
 # Maintenance Report
 
-## 2026-12-15: review findings on the incremental STT (upstream JarbasHiveMind#76)
+## 2026-12-15: review findings on the incremental STT (upstream JarbasHiveMind#76), `2.2.3a2+thalovant.5`
 
 - **Why:** CodeRabbit left 12 findings on #76. Each was checked against the code; 11 were valid here, one (a bound on queued TTS prefetches) already holds in this branch (`PREFETCH_MAX_PENDING`).
 - **Changed:** the first speculation of an upload waits for the hub's binary admission (`policy_chain.review_binary` on the audio so far, `_admit_binary`), so the recogniser never hears audio the hub refuses; only connections of this hub are followed (`_owns_connection`); an upload longer than five minutes is marked once instead of being copied again by each chunk; `hits` counts only a speculation whose text is used (`IncrementalSTT.hit`); a timed-out speculation starts the cool-down at once (`missed`); an empty speculation is followed by one whole transcription, not two; a queued `STT_AUDIO_HANDLE` of a client that disconnected is not injected; the docs state the requests per upload (speculations plus one whole transcription); the tests no longer depend on thread order or on the environment, and the FIFO test gives each request an identity.
