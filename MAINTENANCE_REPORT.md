@@ -1,5 +1,11 @@
 # Maintenance Report
 
+## 2026-12-15: Thalovant build `2.2.3a2+thalovant.7` (refactor-handlers with the upstream review fixes)
+
+- **Why:** the hub image r5 ships 8acfd17 (on_transcribed failure isolation, whole-upload fallback, per-speculation admission, worker property). `VERSION_LOCAL` thalovant.6 -> thalovant.7; tag `2.2.3a2+thalovant.7`.
+- **Verification:** `pytest tests` result in the image pull request in thalovant/hivemind-runtime-image.
+- **Transparency Report:** AI model Claude Sonnet 5.5 (`claude-sonnet-5-5`) in Claude Code. Actions: bumped the version, built the wheel. Oversight: the coordinator named the commit; no human review of the bump.
+
 ## 2026-12-15: review findings on #78 that also hold here (branch `thalovant/refactor-handlers`)
 
 - **Why:** CodeRabbit reviewed upstream PR #78 and several findings are in code this fork shares with #75 and #76. Each was checked against the code.

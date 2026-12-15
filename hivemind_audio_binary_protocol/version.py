@@ -11,7 +11,7 @@ VERSION_ALPHA = 2
 # binary STT off the transport thread (#75, perf/stt-off-transport-thread), and two features that are OFF unless
 # a hub turns them on: incremental STT (thalovant PR #1, upstream draft #76) and early skill (thalovant PR #2,
 # upstream #77).
-VERSION_LOCAL = "thalovant.6"
+VERSION_LOCAL = "thalovant.7"
 
 __version__ = (
     f"{VERSION_MAJOR}.{VERSION_MINOR}.{VERSION_BUILD}"
