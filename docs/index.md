@@ -4,7 +4,7 @@ The audio binary protocol plugin for HiveMind-core: a hub hears a thin satellite
 (TTS), over HiveMind binary frames. This fork carries Thalovant's builds, tagged `<upstream>+thalovant.N`, which
 thalovant/hivemind-runtime-image vendors ([hivemind-runtime-image: docs/hub-audio.md]).
 
-- [Audio flow](audio_flow.md): the three streaming modes, the STT thread (`SerialWorker`),
+- [Audio flow](audio_flow.md): the three streaming modes, the STT thread (`SerialWorker` of `ASRHandler`),
   `AudioBinaryProtocol.handle_speak_synth` and its answer pool (`_answer_speak_synth`, `SynthTurns`), and the TTS
   prefetch (`handle_speak_prefetch`, `_synth_shared`, `_synth_private`, `SharedSynth`).
 - Incremental STT (`stt_incremental`, off by default): see [Audio flow](audio_flow.md), `IncrementalSTT` in

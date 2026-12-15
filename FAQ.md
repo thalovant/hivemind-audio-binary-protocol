@@ -9,7 +9,7 @@ To ship the TTS prefetch and the latency fixes to Thalovant hubs before upstream
 ## Which clients get their replies synthesised ahead?
 
 A connected client named in the reply's destination whose `allowed_types` include `speak:synth`
-(`AudioBinaryProtocol._synth_clients`). A phone or web chat without `speak:synth` costs nothing.
+(`TTSHandler._synth_clients`). A phone or web chat without `speak:synth` costs nothing.
 
 ## Can a prefetch and the client's own `speak:synth` both call the TTS server?
 

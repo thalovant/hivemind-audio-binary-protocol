@@ -133,8 +133,8 @@ time the question arrives. Not measured on a hub or a board.
 ## How it combines with the other latency work
 
 - `stt_incremental` (hivemind-audio-binary-protocol#1, speculative STT) makes the words arrive sooner; this makes the
-  answer start sooner after the words. They touch different lines of `protocol.py`: `_transcribe_and_reply` is
-  edited by both (here: three lines after the words are sent), and `__post_init__` and `_on_client_disconnect`
-  by both. Merge order does not matter; expect one trivial conflict in each.
+  answer start sooner after the words. `early_skill` rides on `ASRHandler.on_transcribe_request` and
+  `ASRHandler.on_transcribed` (set by `AudioBinaryProtocol.asr_handler`), so it no longer edits the STT methods;
+  `__post_init__` and `_on_client_disconnect` are still edited by both.
 - Small first Noise chunk (hivemind-websocket-client#333, vendored by the runtime image): independent.
 - TCP_NODELAY on the hub's sockets (hivemind-websocket-protocol#106): independent.

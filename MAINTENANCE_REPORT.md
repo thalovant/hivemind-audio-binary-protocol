@@ -1,5 +1,12 @@
 # Maintenance Report
 
+## 2026-12-15: ASRHandler and TTSHandler (branch `thalovant/refactor-handlers`)
+
+- **Why:** the upstream maintainer asked on JarbasHiveMind#76 for `AudioBinaryProtocol` to be split: it had grown to 1734 lines.
+- **Changed:** `hivemind_audio_binary_protocol/asr_handler.py` (`ASRHandler`, `SerialWorker`, `STT_MAX_PENDING`) owns the binary STT thread and the incremental STT (`start_incremental`, `take_speculation`, `transcription_of`, `stop_incremental`, `drop`). `hivemind_audio_binary_protocol/tts_handler.py` (`TTSHandler`, `SharedSynth`, `SynthGate`, `SynthTurns` and the `SYNTH_*` / `PREFETCH_*` constants) owns the shared and prefetched synthesis and the `speak:synth` answers, moved as they were. `protocol.py` registers the bus handlers and delegates; the names that tests and other code read stay on it (`_incremental`, `_synths`, `_synth_gate`, `_prefetch_pending`, ..., `SynthGate`, `SerialWorker`, `STT_MAX_PENDING`). `early_skill` now sets `ASRHandler.on_transcribe_request` and `on_transcribed` instead of editing the STT methods. No config key, default, wire format or log line changed.
+- **Verification:** `pytest tests` 197 passed (180 before, plus the new handler tests); every earlier test passes unchanged. With the answer seam and the prefetch bound removed, the new tests fail.
+- **Transparency Report:** AI model Claude Sonnet 5.5 (`claude-sonnet-5-5`) in Claude Code. Actions: moved the methods with a script, wrote the delegates and the tests, ran the suite. Oversight: none by a human.
+
 ## 2026-12-15: review findings on the incremental STT (upstream JarbasHiveMind#76), `2.2.3a2+thalovant.5`
 
 - **Why:** CodeRabbit left 12 findings on #76. Each was checked against the code; 11 were valid here, one (a bound on queued TTS prefetches) already holds in this branch (`PREFETCH_MAX_PENDING`).
