@@ -1,5 +1,12 @@
 # Maintenance Report
 
+## 2026-12-15: review findings on #78 that also hold here (branch `thalovant/refactor-handlers`)
+
+- **Why:** CodeRabbit reviewed upstream PR #78 and several findings are in code this fork shares with #75 and #76. Each was checked against the code.
+- **Changed:** a failing `ASRHandler.on_transcribed` hook is logged and no longer sends a second, failed answer; the hub's admission is asked before every speculation (a client's rights can change in the middle of an upload); a speculation is reused only when no window that was not quiet ended after its audio (`QuietTracker.loud_end`), and a stray partial frame is judged on its own level; the installed `decode` wrapper is bound to the decoder it wraps, so a decode in flight survives `remove_tap`; a queued request that holds a speculation is transcribed whole when `stop_incremental` cleared the engine; one test no longer depends on which worker thread starts first. `release_on_complete` (finding 3 and the environment test) is not in this fork.
+- **Verification:** `pytest tests` 207 passed; with each rule removed, the test written for it fails.
+- **Transparency Report:** AI model Claude Sonnet 5.5 (`claude-sonnet-5-5`) in Claude Code. Actions: applied the upstream branch's fixes and tests here. Oversight: none by a human.
+
 ## 2026-12-15: Thalovant build `2.2.3a2+thalovant.6` (the ASRHandler and TTSHandler refactor, no behaviour change)
 
 - **Why:** the hub image ships the refactor once, under the canary of the two flagged features. `VERSION_LOCAL` thalovant.5 -> thalovant.6 on top of fa0bc0d; the tag is `2.2.3a2+thalovant.6`.
