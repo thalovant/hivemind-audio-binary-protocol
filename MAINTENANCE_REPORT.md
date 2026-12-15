@@ -1,5 +1,12 @@
 # Maintenance Report
 
+## 2026-12-15: review findings on the incremental STT (upstream JarbasHiveMind#76)
+
+- **Why:** CodeRabbit left 12 findings on #76. Each was checked against the code; 11 were valid here, one (a bound on queued TTS prefetches) already holds in this branch (`PREFETCH_MAX_PENDING`).
+- **Changed:** the first speculation of an upload waits for the hub's binary admission (`policy_chain.review_binary` on the audio so far, `_admit_binary`), so the recogniser never hears audio the hub refuses; only connections of this hub are followed (`_owns_connection`); an upload longer than five minutes is marked once instead of being copied again by each chunk; `hits` counts only a speculation whose text is used (`IncrementalSTT.hit`); a timed-out speculation starts the cool-down at once (`missed`); an empty speculation is followed by one whole transcription, not two; a queued `STT_AUDIO_HANDLE` of a client that disconnected is not injected; the docs state the requests per upload (speculations plus one whole transcription); the tests no longer depend on thread order or on the environment, and the FIFO test gives each request an identity.
+- **Verification:** `pytest tests` 180 passed (early skill and both flags included). With each rule removed, the tests written for it fail.
+- **Transparency Report:** AI model Claude Sonnet 5.5 (`claude-sonnet-5-5`) in Claude Code. Actions: read the findings, fixed the valid ones with tests, mirrored them from the upstream branch. Oversight: none by a human.
+
 ## 2026-12-15: incremental STT gate per language, cost and guards (`stt_incremental_langs`, defaults, load model)
 
 - **Why:** the first measurement (10 sentences per language) could not show a per-language gate and counted the extra requests wrongly. A speculation that is used replaces the one-shot request, so the extra requests are the unused ones.
