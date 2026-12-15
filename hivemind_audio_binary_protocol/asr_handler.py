@@ -214,12 +214,11 @@ class ASRHandler:
                               spec: Optional[Speculation] = None) -> None:
         """The STT thread's half of ``handle_transcribe_request``."""
         tx, lang, _ = self.transcription_of(bin_data, sample_rate, sample_width, lang, spec)
-        data: Dict[str, Any] = {"transcriptions": tx, "lang": lang}
+        m = Message("recognizer_loop:transcribe.response", {"transcriptions": tx, "lang": lang})
         complete = self.release_policy().check(tx, lang)
         if complete is not None:
-            data["complete"] = complete
+            m.data["complete"] = complete
             self.release_counts[complete] += 1
-        m = Message("recognizer_loop:transcribe.response", data)
         client.send(HiveMessage(HiveMessageType.BUS, payload=m))
         if self.on_transcribed is not None:
             try:
