@@ -43,6 +43,16 @@ The plugin is configured under the `binary_protocol` key in
 | `audio_transformers` | List of OVOS audio transformer plugin names applied before STT (an `AudioLanguageDetector` in the chain resolves a missing language). |
 | `tts_transformers` | List of OVOS tts transformer plugin names applied to synthesized audio (on a temp copy — the TTS cache is never mutated). |
 | `tts_prefetch` | Default `true`. Synthesise each `speak` (or `ovos.utterance.speak`) addressed to a client allowed `speak:synth` as soon as it is forwarded, so that client's `speak:synth` is answered from the finished or running synthesis ([TTS flow](audio_flow.md#synthesis-ahead-of-speaksynth-prefetch)). |
+| `stt_incremental` | Default `false` (environment `HIVEMIND_AUDIO_STT_INCREMENTAL=1` when the key is absent). Start the transcription of a binary STT request when its audio goes quiet, before the upload ends, and answer with it if only quiet followed ([Incremental STT](audio_flow.md#incremental-stt-stt_incremental)). Off when `audio_transformers` are configured. |
+| `stt_incremental_quiet_ms` | Default `140`. Quiet that starts a speculative transcription. |
+| `stt_incremental_max_speculations` | Default `2`. Speculative transcriptions one upload may start. |
+| `stt_incremental_max_tail_ms` | Default `500`. Most audio that may follow the transcribed audio and still count as quiet. |
+| `stt_incremental_min_audio_ms` | Default `1000`. Audio needed before a speculation starts. |
+| `stt_incremental_langs` | Default `incremental.PROVEN_LANGS`: cs da de en fr sl uk (environment `HIVEMIND_AUDIO_STT_INCREMENTAL_LANGS`). Languages, by primary subtag, whose uploads are followed; a list or a comma separated string; `*` for all. |
+| `stt_incremental_wait_ms` | Default `2500`. Longest the end of an upload waits for its speculation before transcribing whole. |
+| `stt_incremental_slow_ms` | Default `1200`. A speculation slower than this, or one that fails, switches speculations off. |
+| `stt_incremental_cooldown_s` | Default `30`. Seconds speculations stay off after a slow or failed one. |
+| `stt_incremental_max_pending` | Default `4`. Speculations in flight across all connections. |
 | `tts_prefetch_workers` | Default `2`. Threads that synthesise ahead. |
 | `tts_synth_concurrency` | Default `1`. Syntheses this hub runs at once, in the order their sentences were seen. phoonnx uses every core it has, so a second synthesis at the same time only slows the reply's first sentence. |
 | `tts_join_timeout` | Default `30`. Seconds a request waits for a synthesis of the same sentence already running before it synthesises into a file of its own, and for the client's earlier answers before it is sent out of order. |

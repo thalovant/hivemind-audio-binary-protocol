@@ -7,7 +7,9 @@ thalovant/hivemind-runtime-image vendors ([hivemind-runtime-image: docs/hub-audi
 - [Audio flow](audio_flow.md): the three streaming modes, the STT thread (`SerialWorker`),
   `AudioBinaryProtocol.handle_speak_synth` and its answer pool (`_answer_speak_synth`, `SynthTurns`), and the TTS
   prefetch (`handle_speak_prefetch`, `_synth_shared`, `_synth_private`, `SharedSynth`).
-- [Configuration](configuration.md): the `binary_protocol` block, including `tts_prefetch`,
+- Incremental STT (`stt_incremental`, off by default): see [Audio flow](audio_flow.md), `IncrementalSTT` in
+  `hivemind_audio_binary_protocol/incremental.py`.
+- [Configuration](configuration.md): the `binary_protocol` block, including `stt_incremental`, `tts_prefetch`,
   `tts_prefetch_workers`, `tts_join_timeout` and `tts_result_ttl`.
 - [Operations](operations.md): choosing plugins, satellites, access keys.
 - [Quick facts](../QUICK_FACTS.md), [FAQ](../FAQ.md), [Audit](../AUDIT.md), [Suggestions](../SUGGESTIONS.md),

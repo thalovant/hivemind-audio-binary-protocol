@@ -1,5 +1,20 @@
 # Audit
 
+## Incremental STT (`stt_incremental`, off by default)
+
+Tests: `pytest tests` 129 passed (`tests/test_stt_incremental.py` 62).
+
+| Finding | Evidence |
+| --- | --- |
+| Known limit: the partial upload is read from `NoiseTransport._reasm`, a private attribute of hivemind-bus-client, through a class-level wrapper on `HiveMindClientConnection.decode`. A bus-client change of that attribute silently turns the feature into a no-op (every upload is transcribed whole; the tap logs its failure once) | `incremental.py` `_tapped_decode`, `IncrementalSTT.on_partial`; `tests/test_stt_incremental.py::test_a_tap_failure_never_fails_the_connection` |
+| Known limit: the speculative text can differ from the one-shot text. On about 41% of accepted turns it differs (a full stop, `10` against `ten`, one word) because parakeet's output depends on how much quiet follows the speech. Over 1800 made-up turns (15 languages, 40 sentences each, 3 noise conditions, 3 speaker factors) the word error rate changed by -0.4 points (95% interval -0.9 to 0.0). Per language, with 120 turns each: cs, da, de, en, fr, sl, uk have an upper bound of +1.0 or less (`PROVEN_LANGS`); es +0.4 [-0.4, +1.4], it 0.0 [-1.3, +1.0], nl -0.1 [-1.8, +1.8], pl +0.4 [-0.5, +1.4], pt -0.3 [-1.8, +1.0], ru +0.95 [0.0, +2.1], sv +0.2 [-1.9, +2.3], et 0.0 [-3.3, +3.5] are not proven. et, sv, nl, da and sl are languages where parakeet's own error rate is 30 to 90%, so the comparison says little | measurement in the PR; `IncrementalSTT.take`, `_only_quiet_follows`, `PROVEN_LANGS`
+| Known limit: a speculation that is thrown away is an extra request to the recogniser: 0.51 extra requests per turn over all conditions with the defaults (0.13 clean, 0.55 babble, 0.86 pink noise at 5 dB), about 1.3 times the audio seconds decoded. A hub whose recogniser is above about 65% utilisation would queue (queue model in the PR). The guards are `stt_incremental_slow_ms`, `stt_incremental_cooldown_s`, `stt_incremental_max_pending` and `stt_incremental_wait_ms` | `IncrementalSTT._run`, `_maybe_speculate`, `result`; `tests/test_stt_incremental.py::test_a_slow_recogniser_switches_speculations_off_for_a_while`
+| Known limit: off when `audio_transformers` are configured, because the speculation would skip them | `AudioBinaryProtocol._start_incremental` |
+| Known limit: only `STT_AUDIO_TRANSCRIBE` / `STT_AUDIO_HANDLE` at 16 kHz, 2 bytes per sample are followed; anything else is transcribed whole | `parse_stream_header`, `IncrementalSTT.on_partial` |
+| Known limit: the counters (`IncrementalSTT.stats`) live in memory and are written to the log every 50 uploads (counts only); a per-turn line says how many ms before the end a speculation started | `IncrementalSTT.stats`, `AudioBinaryProtocol._transcription_of` |
+| Known limit: parakeet returns nothing for about 1% of the prefixes it is given (14 of about 1330 accepted); `_transcription_of` transcribes those whole (`empty`) | `AudioBinaryProtocol._transcription_of`; `tests/test_stt_incremental.py::test_a_speculation_that_hears_nothing_is_replaced_by_the_whole_transcription`
+| Known limit: the Slovenian script flip of the recogniser (Cyrillic on 6 of 10 one-shot clips) is not fixed; a speculation flips script either way about as often as one-shot does | measurement in the PR |
+
 ## 2.2.3a2+thalovant.3 (2026-12-13)
 
 Tests: `pytest tests` 67 passed, three runs in a row (`tests/test_tts_prefetch.py` 37, `tests/test_stt_off_transport.py` 4).
