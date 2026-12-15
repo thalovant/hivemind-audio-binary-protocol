@@ -56,6 +56,9 @@ The plugin is configured under the `binary_protocol` key in
 | `tts_prefetch_workers` | Default `2`. Threads that synthesise ahead. |
 | `tts_synth_concurrency` | Default `1`. Syntheses this hub runs at once, in the order their sentences were seen. phoonnx uses every core it has, so a second synthesis at the same time only slows the reply's first sentence. |
 | `tts_join_timeout` | Default `30`. Seconds a request waits for a synthesis of the same sentence already running before it synthesises into a file of its own, and for the client's earlier answers before it is sent out of order. |
+| `early_skill` | Default off. Start the allow-listed read-only intents when the words exist and hold their reply for the satellite's question ([Early skill](early_skill.md)). |
+| `early_skill_allow` | Default none; nothing starts early without it. `fnmatch` patterns on `skill_id` or `skill_id:intent_name`. |
+| `early_skill_ttl_ms`, `early_skill_probe_ms`, `early_skill_wake_words` | Defaults 4000, 500, none. See [Early skill](early_skill.md#configuration). |
 | `tts_result_ttl` | Default `60`. Seconds a finished synthesis stays shared by key, which matters when the TTS plugin's own cache is off. |
 
 Per-plugin settings come from the deployer configuration (mycroft.conf)

@@ -11,6 +11,8 @@ thalovant/hivemind-runtime-image vendors ([hivemind-runtime-image: docs/hub-audi
   `hivemind_audio_binary_protocol/incremental.py`.
 - [Configuration](configuration.md): the `binary_protocol` block, including `stt_incremental`, `tts_prefetch`,
   `tts_prefetch_workers`, `tts_join_timeout` and `tts_result_ttl`.
+- [Early skill](early_skill.md): `early_skill`, a read-only answer started when the words exist and held for the
+  satellite's question (`EarlyTurns`); off by default, nothing allowed by default.
 - [Operations](operations.md): choosing plugins, satellites, access keys.
 - [Quick facts](../QUICK_FACTS.md), [FAQ](../FAQ.md), [Audit](../AUDIT.md), [Suggestions](../SUGGESTIONS.md),
   [Maintenance report](../MAINTENANCE_REPORT.md).

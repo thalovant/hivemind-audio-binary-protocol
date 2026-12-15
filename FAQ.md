@@ -85,3 +85,21 @@ The ones in `stt_incremental_langs`, by default `incremental.PROVEN_LANGS` (cs d
 word error rate rose by at most one point, with 95% confidence, over 120 made-up turns each. es, it, nl, pl, pt and sv
 are not proven yet (their intervals reach +1.0 to +2.3) and ru is +0.95 [0.0, +2.1]; `*` follows every language.
 
+## Can the hub answer before the Mini has confirmed the question?
+
+Only for intents an operator lists (`early_skill_allow`), and only with `early_skill` on. The hub probes the intent
+with `intent.service.intent.get`, starts a listed read-only intent when the words exist, and holds every message it
+produces until the Mini's own question arrives with the same words and context; then it sends them under the Mini's
+request ids. A different question, or none within `early_skill_ttl_ms`, drops the answer. See
+[docs/early_skill.md](docs/early_skill.md) (`EarlyTurns`).
+
+## Why does a timer never start early?
+
+It is not on the allow list, and nothing is allowed by default. A handler with a side effect (timers, alarms, home
+control, lists, purchases, media) would run even if the Mini then discarded the words. The probe never runs a
+handler, so an intent that is not listed waits for the Mini's question as before (`stats["not_allowed"]`).
+
+## Why is the first question after a reconnect never early?
+
+The early run copies the context (place, region, units, session) of the Mini's previous question. A connection that
+has not asked yet has none, and a guess at the place could give another town's weather (`stats["no_context"]`).
