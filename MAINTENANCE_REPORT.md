@@ -1,5 +1,11 @@
 # Maintenance Report
 
+## 2026-12-15: Thalovant build `2.2.3a2+thalovant.6` (the ASRHandler and TTSHandler refactor, no behaviour change)
+
+- **Why:** the hub image ships the refactor once, under the canary of the two flagged features. `VERSION_LOCAL` thalovant.5 -> thalovant.6 on top of fa0bc0d; the tag is `2.2.3a2+thalovant.6`.
+- **Verification:** `pytest tests` passes (see the image pull request in thalovant/hivemind-runtime-image for the installers and gate on this wheel).
+- **Transparency Report:** AI model Claude Sonnet 5.5 (`claude-sonnet-5-5`) in Claude Code. Actions: bumped the version, built the wheel. Oversight: the coordinator named the commit; no human review of the bump.
+
 ## 2026-12-15: ASRHandler and TTSHandler (branch `thalovant/refactor-handlers`)
 
 - **Why:** the upstream maintainer asked on JarbasHiveMind#76 for `AudioBinaryProtocol` to be split: it had grown to 1734 lines.
