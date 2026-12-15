@@ -52,3 +52,22 @@ the user waits for, came later. In a local timing with a processor-sharing stub 
 first sentence was sent at 758 ms with no limit and at 403 ms with one at a time. `SynthGate` runs the lowest order
 (the earliest sentence asked or prefetched) first, and waits up to 0.2 s for an earlier sentence whose thread is
 slower to arrive. `tts_synth_concurrency` raises the limit.
+
+## What does `stt_incremental` change for a satellite?
+
+Nothing on the wire. The hub starts the transcription of a question's audio when the stream has gone quiet, a
+little before the upload's last chunk arrives, and answers with it if only quiet followed
+(`IncrementalSTT.take`). If the person spoke again, the speculation failed or the stream was not followed, the whole
+upload is transcribed as before. Off by default; see `docs/audio_flow.md`.
+
+## Why can the answer text differ a little from the one-shot transcription?
+
+The recogniser (Parakeet through onnx-asr) is sensitive to how much trailing quiet it is given: the same speech with
+100 ms or 300 ms of quiet after it can come back with a different final full stop, `10` for `ten`, or one other
+word. The speculation is decoded on audio that lacks the last chunks of quiet. Measurements are in
+`MAINTENANCE_REPORT.md`.
+
+## Does `stt_incremental` cost recogniser load?
+
+Yes: each speculation is one more transcription request, and one that is not used when the person paused
+mid-sentence. `IncrementalSTT.stats` (`speculations`, `hits`) counts them.

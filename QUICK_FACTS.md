@@ -11,6 +11,7 @@
 | `speak:synth` answers | `handle_speak_synth` takes the request's place on the agent bus thread; `_answer_speak_synth` runs on a pool (`SYNTH_ANSWER_WORKERS` 4, `SYNTH_ANSWER_MAX_PENDING` 64); per-client order via `SynthTurns` and `_deliver_answer` (a ready answer is parked, its thread freed) |
 | Synthesis order | `SynthGate`: one synthesis at a time (`SYNTH_CONCURRENCY` 1), the lowest place first; places are reserved on the bus thread (`reserve`), and a free slot waits up to `SYNTH_ORDER_GRACE` (0.2 s) for a lower place on its way |
 | Binary STT | `handle_stt_transcribe_request` and `handle_stt_handle_request` check the format on the transport thread; the STT runs on `SerialWorker` (one thread, `STT_MAX_PENDING` 8) |
-| Config keys added | `tts_prefetch` (true), `tts_prefetch_workers` (2), `tts_synth_concurrency` (1), `tts_join_timeout` (30 s), `tts_result_ttl` (60 s) |
+| Incremental STT | `stt_incremental` (off): `incremental.py` `IncrementalSTT` (speculative transcription when the upload's audio goes quiet), `QuietTracker`, `parse_stream_header`, `install_tap` (wraps `HiveMindClientConnection.decode`); used by `_take_speculation` / `_transcription_of`; own pool `stt-spec` (2 threads), not `SerialWorker`, not `SynthGate` |
+| Config keys added | `tts_prefetch` (true), `tts_prefetch_workers` (2), `tts_synth_concurrency` (1), `tts_join_timeout` (30 s), `tts_result_ttl` (60 s), `stt_incremental` (false), `stt_incremental_quiet_ms` (140), `stt_incremental_max_speculations` (2), `stt_incremental_max_tail_ms` (500); env `HIVEMIND_AUDIO_STT_INCREMENTAL` |
 | Tests | `tests/test_tts_prefetch.py` (37), `tests/test_stt_off_transport.py` (4), whole suite 67 |
 | Consumer | thalovant/hivemind-runtime-image `wheels/` and `private-wheels.txt` |

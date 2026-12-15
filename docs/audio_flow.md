@@ -107,6 +107,36 @@ transcription request gets `recognizer_loop:transcribe.response` with
 `"transcriptions": []` and `"error": "stt_failed"`, a handle request gets
 `recognizer_loop:speech.recognition.unknown` with `"error": "stt_failed"`.
 
+### Incremental STT (`stt_incremental`)
+
+A satellite that sends its question as one binary message (`STT_AUDIO_TRANSCRIBE` or `STT_AUDIO_HANDLE`) sends it in
+Noise chunks while the person is still finishing the sentence (a Thalovant Mini: 3200 bytes, 100 ms of audio, per
+chunk, ending with 300 ms of quiet). `NoiseTransport.decrypt_frame` in hivemind-bus-client buffers the chunks and
+hands hivemind-core the message only when the last one is in, so the recogniser used to start after the upload.
+
+With `stt_incremental` on (off by default), `hivemind_audio_binary_protocol/incremental.py` follows the chunks:
+
+1. `install_tap()` wraps `HiveMindClientConnection.decode`. After each chunk that only advanced a reassembly it
+   hands the buffer to `IncrementalSTT.on_partial()` on the transport thread (a header parse on the first chunk, then
+   0.13 ms of arithmetic per 100 ms of audio). A failure in the tap is logged once and that connection is
+   transcribed whole.
+2. `parse_stream_header()` reads the WIRE-1 frame header from the first chunk: only STT payload types at 16 kHz
+   16-bit are followed. `QuietTracker` follows the level of the audio; once speech has been heard and the stream
+   has been quiet for `stt_incremental_quiet_ms`, `IncrementalSTT` starts a speculative transcription of the audio
+   received so far. It runs on a pool of its own (`stt-spec` threads), never on the STT thread and never in the
+   synthesis pool (`SynthGate`).
+3. When the upload ends, `handle_stt_*_request` asks `IncrementalSTT.take()` whether the latest speculation stands
+   for it: its audio must be the exact beginning of the upload and only quiet may follow (at most
+   `stt_incremental_max_tail_ms`). If so, the STT thread waits for that transcription and answers with it. If not
+   (the person spoke again, the speculation failed, the stream was not followed) the whole upload is transcribed
+   exactly as before.
+
+A hit answers the satellite with the same message, in the same order, as the one-shot path. A question with a
+long pause inside it can start up to `stt_incremental_max_speculations` speculations; the ones not used are paid
+for and thrown away. Audio transformers in the config switch the feature off (they may change the audio or pick
+the language from all of it). `IncrementalSTT.stats` counts how uploads ended (`hits`, `speech_again`,
+`not_followed`, `failed`); nothing said is logged.
+
 ## STT handle request (one-shot + bus injection)
 
 Like transcription, but after STT the plugin:
