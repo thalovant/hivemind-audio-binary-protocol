@@ -62,3 +62,19 @@
 - **Deployed:** in hivemind-listener `core-5.3.10a1-20261212-r3` on montreal-hub (gitops-manifests#87). `speak` to WAV median 0.58 s -> 0.37 s (probe, new sentences); with the request sent 1.2 s late the WAV comes back in 0.08 s, so the sentence was ready.
 - **Upstream:** opening the draft PR to JarbasHiveMind/hivemind-audio-binary-protocol `dev` from `thalovant:feat/tts-prefetch` was refused by the agent's permission check; a person opens it.
 - **Transparency Report:** AI model Claude Opus 5.5 (`claude-opus-5-5`) in Claude Code. Actions: wrote the change, its tests and docs, built the wheel, wrote these files. Oversight: the owner's "fix all" for the hub latency items (2026-12-12); no human review of the code.
+
+## 2026-12-15: Thalovant build 2.2.3a2+thalovant.4
+
+- **What:** `thalovant/2.2.3a2-prefetch` (2.2.3a2+thalovant.3, e775223) plus `feat/stt-incremental` (PR #1) and
+  `feat/early-skill` (PR #2), merged. Both features are off unless `stt_incremental` / `early_skill` (or their
+  `HIVEMIND_AUDIO_*` env) are set. Conflicts in `protocol.py` resolved keeping both: `__post_init__` starts both,
+  `handle_stt_transcribe_request` installs the early hook then takes the speculation, `_transcribe_and_reply` starts
+  the early run after the words are sent. Found by the merged suite: git silently kept only the early side of
+  `_on_client_disconnect`; it now drops the upload stream and the early run (`tests/test_both_flags.py`).
+- **Checked:** `pytest tests` (e2e included): 173 passed.
+
+### Transparency Report
+
+- **AI Model**: Claude Sonnet 5.5 (`claude-sonnet-5-5`) in Claude Code.
+- **Actions Taken**: merged the two branches, resolved the conflicts, wrote the combined tests, bumped the local version.
+- **Oversight**: owner said "do it all" on 2026-12-15; no human review of the merge before the canary.

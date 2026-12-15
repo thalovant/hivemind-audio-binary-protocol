@@ -8,8 +8,10 @@ VERSION_ALPHA = 2
 
 # Thalovant's build of this release: upstream 2.2.3a2 plus the TTS prefetch
 # (JarbasHiveMind/hivemind-audio-binary-protocol#74, feat/tts-prefetch) and
-# binary STT off the transport thread (#75, perf/stt-off-transport-thread).
-VERSION_LOCAL = "thalovant.3"
+# binary STT off the transport thread (#75, perf/stt-off-transport-thread), and two features that are OFF unless
+# a hub turns them on: incremental STT (thalovant PR #1, upstream draft #76) and early skill (thalovant PR #2,
+# upstream #77).
+VERSION_LOCAL = "thalovant.4"
 
 __version__ = (
     f"{VERSION_MAJOR}.{VERSION_MINOR}.{VERSION_BUILD}"
