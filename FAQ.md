@@ -103,3 +103,20 @@ handler, so an intent that is not listed waits for the Mini's question as before
 
 The early run copies the context (place, region, units, session) of the Mini's previous question. A connection that
 has not asked yet has none, and a guess at the place could give another town's weather (`stats["no_context"]`).
+
+## What does `release_on_complete` do, and is it safe to switch on?
+
+It adds `"complete": true` or `false` to each `recognizer_loop:transcribe.response`, from `completeness.is_complete`
+(the text ends with a sentence-final mark, has at least two words, does not end in an article, preposition,
+conjunction, auxiliary, possessive, question word or number, and the language is one of the eleven measured, `release_langs`). A satellite built to read it
+(a Thalovant Mini with `THALOVANT_RELEASE_ON_COMPLETE`) may then act on the words before its own quiet window is over;
+others ignore the key. It saves time only when the hub's words come back sooner than that window, which they do with
+`stt_incremental`. It is not proven on a hub or a board: the text rule fires on about four in ten pauses inside a
+question (made-up speech, [docs/release.md](docs/release.md)), and a satellite that released early undoes it when the
+person goes on. Keep it off until a canary has run.
+
+## Why does `"complete": false` appear for a question that looks finished?
+
+The reason is one of `no_terminal` (the recogniser did not end the text with `. ? !`), `trailing_function_word`,
+`trailing_number`, `ellipsis`, `too_short`, `low_confidence`, `no_intent` or `unsupported_language`
+(`Verdict.reason`). The rule errs towards false: a request that ends in a listed word is simply not released early.

@@ -1,5 +1,13 @@
 # Maintenance Report
 
+## 2026-12-15: release on complete (`release_on_complete`, branch `feat/release-on-complete`, off by default)
+
+- **Why:** the owner asked for the last 200 to 300 ms of a hands-free question: with the speculative STT the words are back about 350 ms after speech ends, and the Mini still holds them until 600 ms of quiet. If the hub says the words are a complete request, the Mini may act at once ([thalovant-esp32: docs/latency-levers.md], lever 11).
+- **Changed:** new `hivemind_audio_binary_protocol/completeness.py` (`is_complete`, `Verdict`, `ReleasePolicy`, `STOPWORDS` for 27 of the Mini's 28 languages); `ASRHandler.release_policy` and `release_counts`; `_transcribe_and_reply` adds `"complete": bool` to the data of `recognizer_loop:transcribe.response` when the setting is on. Config `release_on_complete` (off), `release_langs`, `release_min_words` (2), `release_require_punctuation` (true), `release_min_confidence` (0). Nothing changes when the key is absent: the answer is byte-for-byte what it was (`tests/test_completeness.py::test_the_answer_has_no_flag_unless_it_is_switched_on`). New `docs/release.md`.
+- **Measured (made-up speech only):** 440 sentences in 11 languages cut at 4 200 word boundaries and transcribed by parakeet. The rule releases 94.8 % of finished questions and 43.4 % [41.4, 45.5] of pauses inside a question, which is about 2 % [0.8, 5.7] of turns released and then continued; with the end-of-sentence probability from the STT (not reported today) at 0.85 it releases 69 % of finished questions and 7.7 % of pauses, 0.37 % [0.13, 1.01] of turns. Details, noise and per-language figures: `docs/release.md`.
+- **Verification:** `pytest tests` all pass (see AUDIT.md for the count); `tests/test_completeness.py` has the cut-off cases (`What is the weather in.`, `Quelle heure est.`, `Set a timer for 5.`, ellipsis, no mark, too short) and the wiring through a real `ASRHandler`. Not run on a hub; not read by a Mini.
+- **Transparency Report:** AI model Claude Sonnet 5.5 (`claude-sonnet-5-5`) in Claude Code. Actions: designed the rule, wrote the module, the stop-lists (from the languages' grammar; unread by native speakers), the wiring and the tests; ran the measurement on the laptop (parakeet on CPU, made-up speech) and wrote it up. Oversight: none by a human yet; the owner asked for design, measurement and a flagged implementation, and will decide with the numbers. Nothing merged, tagged, versioned or deployed.
+
 ## 2026-12-15: ASRHandler and TTSHandler (branch `thalovant/refactor-handlers`)
 
 - **Why:** the upstream maintainer asked on JarbasHiveMind#76 for `AudioBinaryProtocol` to be split: it had grown to 1734 lines.
