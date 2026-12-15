@@ -35,6 +35,7 @@ from ovos_simple_listener import SimpleListener, ListenerCallbacks
 from ovos_utils.fakebus import FakeBus
 from ovos_utils.log import LOG
 
+from hivemind_audio_binary_protocol.early import (DEFAULT_PROBE_SECONDS, DEFAULT_TTL_SECONDS, EarlyTurns)
 from hivemind_audio_binary_protocol.transformers import (AudioTransformersService,
                                                          DialogTransformersService,
                                                          MetadataTransformersService,
@@ -511,9 +512,14 @@ class AudioBinaryProtocol(BinaryDataHandlerProtocol):
             self.tts_transformers = TTSTransformersService(
                 self.agent_protocol.bus, self.plugins.tts_transformers)
 
+        self._early: Optional[EarlyTurns] = None
+        if self.config.get("early_skill", os.environ.get("HIVEMIND_AUDIO_EARLY_SKILL", "").lower() in
+                           ("1", "true", "yes", "on")):
+            self._start_early()
+
         # ensure client audio listener is closed when client disconnects
         if not self.callbacks:
-            self.callbacks = ClientCallbacks(on_disconnect=AudioBinaryProtocol.stop_listener)
+            self.callbacks = ClientCallbacks(on_disconnect=self._on_client_disconnect)
         else:
             original = self.callbacks.on_disconnect
 
@@ -523,7 +529,7 @@ class AudioBinaryProtocol(BinaryDataHandlerProtocol):
                 except:
                     raise
                 finally:
-                    AudioBinaryProtocol.stop_listener(c)
+                    self._on_client_disconnect(c)
 
             self.callbacks.on_disconnect = wrapper
 
@@ -576,6 +582,44 @@ class AudioBinaryProtocol(BinaryDataHandlerProtocol):
             callbacks=AudioCallbacks(bus)
         )
         AudioBinaryProtocol.listeners[client.peer].start()
+
+    def _on_client_disconnect(self, client: HiveMindClientConnection) -> None:
+        """Close what a disconnected client had open: its listener, and the answer it was waiting to start early."""
+        AudioBinaryProtocol.stop_listener(client)
+        early = getattr(self, "_early", None)
+        if early is not None:
+            early.drop(client.peer)
+
+    def _start_early(self) -> None:
+        """Switch on ``early_skill``: start read-only intents when the words exist, hold the reply for the question.
+
+        Starts nothing until ``early_skill_allow`` (or env ``HIVEMIND_AUDIO_EARLY_SKILL_ALLOW``) lists the intents.
+        See ``hivemind_audio_binary_protocol.early``.
+        """
+        cfg = self.config
+        allow = self._config_list(cfg, "early_skill_allow", "HIVEMIND_AUDIO_EARLY_SKILL_ALLOW")
+        if not allow:
+            LOG.warning("early_skill is on but early_skill_allow is empty: no intent is started early")
+        self._early = EarlyTurns(
+            lambda: self.hm_protocol, allow,
+            ttl_seconds=float(cfg.get("early_skill_ttl_ms", DEFAULT_TTL_SECONDS * 1000)) / 1000.0,
+            probe_seconds=float(cfg.get("early_skill_probe_ms", DEFAULT_PROBE_SECONDS * 1000)) / 1000.0,
+            wake_words=self._config_list(cfg, "early_skill_wake_words", "HIVEMIND_AUDIO_EARLY_SKILL_WAKE_WORDS"))
+        LOG.info(f"early_skill is on for {len(allow)} intent patterns: a read-only answer starts when the words exist")
+
+    @staticmethod
+    def _config_list(cfg: Dict[str, Any], key: str, env: str) -> List[str]:
+        """A list setting given as a list or a comma separated string, or by environment variable."""
+        value = cfg.get(key) or os.environ.get(env, "")
+        if isinstance(value, str):
+            value = value.split(",")
+        return [str(x).strip() for x in value if str(x).strip()]
+
+    def stop_early(self) -> None:
+        """Stop starting answers early (used by tests and when the protocol is torn down)."""
+        early, self._early = getattr(self, "_early", None), None
+        if early is not None:
+            early.shutdown()
 
     @classmethod
     def stop_listener(cls, client: HiveMindClientConnection) -> None:
@@ -1234,6 +1278,9 @@ class AudioBinaryProtocol(BinaryDataHandlerProtocol):
                         {"transcriptions": [], "lang": lang, "error": "stt_failed"})
             client.send(HiveMessage(HiveMessageType.BUS, payload=m))
 
+        early = getattr(self, "_early", None)
+        if early is not None:
+            early.ensure_installed()  # before the question this request leads to can arrive
         self._run_stt(lambda: self._transcribe_and_reply(bin_data, sample_rate, sample_width, lang, client),
                       failed, client)
 
@@ -1247,6 +1294,9 @@ class AudioBinaryProtocol(BinaryDataHandlerProtocol):
         tx = self.plugins.stt.transcribe(audio, lang)
         m = Message("recognizer_loop:transcribe.response", {"transcriptions": tx, "lang": lang})
         client.send(HiveMessage(HiveMessageType.BUS, payload=m))
+        early = getattr(self, "_early", None)
+        if early is not None and tx and isinstance(tx[0][0], str):
+            early.start(client, tx[0][0])  # after the words are away: nothing here delays them
 
     def handle_stt_handle_request(self, bin_data: bytes, sample_rate: int, sample_width: int, lang: str,
                                   client: HiveMindClientConnection) -> None:

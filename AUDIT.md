@@ -6,7 +6,7 @@ Tests: `pytest tests` 67 passed, three runs in a row (`tests/test_tts_prefetch.p
 
 | Finding | Evidence |
 | --- | --- |
-| Open: the hub sends a TTS WAV as Noise chunks of 65000 bytes (hivemind-bus-client `noise.py`, `CHUNK_SIZE`). The board can play nothing until the whole first chunk has arrived and been decrypted. That chunk holds 1.47 s of 22.05 kHz audio, so a typical sentence arrives whole before any of it plays | `NoiseTransport.send_message` in hivemind-bus-client; board `main/link.c` marker 3 handling |
+| Addressed outside this repo: the hub sent a TTS WAV as Noise chunks of 65000 bytes. hivemind-websocket-client#333 starts a large binary message at 8192 bytes and doubles to 65000; the runtime image vendors it as hivemind-bus-client `1.2.12a1+thalovant.1`. Not yet measured on a board | `NoiseTransport.send_message`, `FIRST_CHUNK_SIZE` in hivemind-bus-client; `hivemind_core.protocol.HiveMindClientConnection.send` calls it with the default |
 | Open: the WAV metadata (`utterance`, `lang`, `file_name`) is zlib-compressed whenever that is shorter (hivemind-bus-client `get_bitstring`, `compressed=None`). The board cannot read compressed metadata, so it matches audio to sentences by order only | `serialization.get_bitstring`; board `main/voice.c` `owed_replies` |
 | Open: `speak:b64_audio` still synthesises on the agent bus thread | `AudioBinaryProtocol.handle_speak_b64` |
 | Open: on the first `RAW_AUDIO` frame of a connection, `add_listener` loads the wake word model on the transport thread. Thalovant boards do not use `RAW_AUDIO` | `AudioBinaryProtocol.add_listener` |
@@ -16,3 +16,16 @@ Tests: `pytest tests` 67 passed, three runs in a row (`tests/test_tts_prefetch.p
 | Known limit: the languages learned per client (`_synth_langs`) are kept for at most 256 peers and are not cleared on disconnect | `_remember_synth_lang` |
 | Pre-existing: with TTS transformers configured, `transform_tts_audio` copies the WAV to a `NamedTemporaryFile(delete=False)` that nothing deletes, one per sentence. This was not checked on a hub | `AudioBinaryProtocol.transform_tts_audio` |
 | Pre-existing: `ruff` F821 on `AudioReceiverProtocol`, an undefined name in a type hint | `protocol.py`, `AudioBinaryProtocol.hm_protocol` annotation |
+
+## `feat/early-skill` (2026-12-15)
+
+Tests: `pytest tests` 109 passed (`tests/test_early_skill.py` 26, `tests/e2e/test_early_skill.py` 16). Each safety test was checked against a mutation of `early.py` (hold removed, allow list ignored, fingerprint ignored): the mutated code fails them.
+
+| Finding | Evidence |
+| --- | --- |
+| Open: the probe and the early injection are two matches; a session change between them could start another intent than the one allowed (window tens of ms) | `EarlyTurns._probe`, `EarlyTurns._run`; [docs/early_skill.md](docs/early_skill.md#residual-risks) |
+| Open: a dropped run leaves ovos-core's session as the intent left it | same |
+| Open: the quota policy counts the early injection; a dropped question asked again counts twice | `EarlyTurns._run` calls the hub's own injection, so `policy_chain.review` runs |
+| Known limit: relies on hivemind-core internals: `HiveMindClientConnection.send`, `handle_inject_agent_msg`, `_install_client_session`, `get_bus`. A rename makes the probe fail, which falls back to the satellite's own question (`stats["probe_failed"]`) | `EarlyTurns._probe`, `EarlyTurns.ensure_installed` |
+| Known limit: the allow list is a judgement of each skill's handler, read on 2026-12-15 | [docs/early_skill.md](docs/early_skill.md#which-intents-may-be-listed) |
+| Known limit: a satellite that changes a per-turn field in its question's context (a timestamp, say) never matches its early run: it loses the saving, nothing else | `fingerprint` |

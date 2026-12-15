@@ -52,3 +52,22 @@ the user waits for, came later. In a local timing with a processor-sharing stub 
 first sentence was sent at 758 ms with no limit and at 403 ms with one at a time. `SynthGate` runs the lowest order
 (the earliest sentence asked or prefetched) first, and waits up to 0.2 s for an earlier sentence whose thread is
 slower to arrive. `tts_synth_concurrency` raises the limit.
+
+## Can the hub answer before the Mini has confirmed the question?
+
+Only for intents an operator lists (`early_skill_allow`), and only with `early_skill` on. The hub probes the intent
+with `intent.service.intent.get`, starts a listed read-only intent when the words exist, and holds every message it
+produces until the Mini's own question arrives with the same words and context; then it sends them under the Mini's
+request ids. A different question, or none within `early_skill_ttl_ms`, drops the answer. See
+[docs/early_skill.md](docs/early_skill.md) (`EarlyTurns`).
+
+## Why does a timer never start early?
+
+It is not on the allow list, and nothing is allowed by default. A handler with a side effect (timers, alarms, home
+control, lists, purchases, media) would run even if the Mini then discarded the words. The probe never runs a
+handler, so an intent that is not listed waits for the Mini's question as before (`stats["not_allowed"]`).
+
+## Why is the first question after a reconnect never early?
+
+The early run copies the context (place, region, units, session) of the Mini's previous question. A connection that
+has not asked yet has none, and a guess at the place could give another town's weather (`stats["no_context"]`).

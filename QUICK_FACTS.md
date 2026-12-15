@@ -12,5 +12,6 @@
 | Synthesis order | `SynthGate`: one synthesis at a time (`SYNTH_CONCURRENCY` 1), the lowest place first; places are reserved on the bus thread (`reserve`), and a free slot waits up to `SYNTH_ORDER_GRACE` (0.2 s) for a lower place on its way |
 | Binary STT | `handle_stt_transcribe_request` and `handle_stt_handle_request` check the format on the transport thread; the STT runs on `SerialWorker` (one thread, `STT_MAX_PENDING` 8) |
 | Config keys added | `tts_prefetch` (true), `tts_prefetch_workers` (2), `tts_synth_concurrency` (1), `tts_join_timeout` (30 s), `tts_result_ttl` (60 s) |
-| Tests | `tests/test_tts_prefetch.py` (37), `tests/test_stt_off_transport.py` (4), whole suite 67 |
+| Early skill (branch `feat/early-skill`) | `hivemind_audio_binary_protocol/early.py`: `EarlyTurns` (`start`, `adopt`, `intercept`), config `early_skill` (off), `early_skill_allow` (none), `early_skill_ttl_ms` (4000), `early_skill_probe_ms` (500), `early_skill_wake_words`; env `HIVEMIND_AUDIO_EARLY_SKILL*`. Wraps `HiveMindClientConnection.send` and the hub's `handle_inject_agent_msg` | 
+| Tests | `tests/test_tts_prefetch.py` (37), `tests/test_stt_off_transport.py` (4), whole suite 67 (109 with `tests/test_early_skill.py` 26 and `tests/e2e/test_early_skill.py` 16 on `feat/early-skill`) |
 | Consumer | thalovant/hivemind-runtime-image `wheels/` and `private-wheels.txt` |
