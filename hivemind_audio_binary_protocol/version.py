@@ -10,8 +10,8 @@ VERSION_ALPHA = 2
 # (JarbasHiveMind/hivemind-audio-binary-protocol#74, feat/tts-prefetch) and
 # binary STT off the transport thread (#75, perf/stt-off-transport-thread), and two features that are OFF unless
 # a hub turns them on: incremental STT (thalovant PR #1, upstream draft #76) and early skill (thalovant PR #2,
-# upstream #77).
-VERSION_LOCAL = "thalovant.7"
+# upstream #77), and release_on_complete (a "complete" flag on the transcription answer, upstream #78, OFF by default).
+VERSION_LOCAL = "thalovant.8"
 
 __version__ = (
     f"{VERSION_MAJOR}.{VERSION_MINOR}.{VERSION_BUILD}"

@@ -60,6 +60,9 @@ The plugin is configured under the `binary_protocol` key in
 | `early_skill_allow` | Default none; nothing starts early without it. `fnmatch` patterns on `skill_id` or `skill_id:intent_name`. |
 | `early_skill_ttl_ms`, `early_skill_probe_ms`, `early_skill_wake_words` | Defaults 4000, 500, none. See [Early skill](early_skill.md#configuration). |
 | `tts_result_ttl` | Default `60`. Seconds a finished synthesis stays shared by key, which matters when the TTS plugin's own cache is off. |
+| `release_on_complete` | Default off (environment `HIVEMIND_AUDIO_RELEASE_ON_COMPLETE=1` when the key is absent). Add `"complete": true` or `false` to each `recognizer_loop:transcribe.response`, for a satellite that may act on a finished question before its own quiet window is over ([Release on complete](release.md)). |
+| `release_langs` | Default empty: the eleven measured languages, `completeness.MEASURED_LANGS` (environment `HIVEMIND_AUDIO_RELEASE_LANGS`). List or comma string of language codes to flag; `*` for every language with a rule. |
+| `release_min_words`, `release_require_punctuation`, `release_min_confidence` | Defaults 2, true, 0 (ignored). The rule's knobs; see [Release on complete](release.md#settings). |
 
 Per-plugin settings come from the deployer configuration (mycroft.conf)
 section of the same name; the lists here select which plugins are enabled.

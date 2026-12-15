@@ -3,6 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Package | `hivemind-audio-binary-protocol` |
+| Release on complete (this branch) | `release_on_complete` (off; env `HIVEMIND_AUDIO_RELEASE_ON_COMPLETE`): `completeness.py` `ReleasePolicy`, `is_complete`, `MEASURED_LANGS` (11 languages unless `release_langs`); `ASRHandler._transcribe_and_reply` adds `"complete": true/false` to `recognizer_loop:transcribe.response` `data`; absent when off. Build `2.2.3a2+thalovant.8`. Docs: `docs/release.md`. Tests: `tests/test_completeness.py`. |
 | Version (this branch) | `2.2.3a2+thalovant.3` (`hivemind_audio_binary_protocol/version.py`, `VERSION_LOCAL`) |
 | Deployed | `2.2.3a2+thalovant.1` (hivemind-listener `core-5.3.10a1-20261212-r3`). `thalovant.2` (tag on `d439673`) was vendored by thalovant/hivemind-runtime-image#52, whose release `core-5.3.10a1-20261213-r4` failed its gate (no image); `thalovant.3` replaces it; not rolled |
 | Upstream | JarbasHiveMind/hivemind-audio-binary-protocol, branch `dev` (2.2.3a2); our PRs #74 (`feat/tts-prefetch`) and #75 (`perf/stt-off-transport-thread`) |

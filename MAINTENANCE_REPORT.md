@@ -1,5 +1,12 @@
 # Maintenance Report
 
+## 2026-12-15: Thalovant build `2.2.3a2+thalovant.8` (release_on_complete on the refactored handlers, off by default)
+
+- **Why:** the owner asked for "release on complete" on his own Mini and hub (canary). The feature is upstream PR #78 (`feat/release-on-complete-upstream` d680c34, with its review fixes), built on a lineage that differs from this fork's refactored handlers (a smaller TTS prefetch, no early skill), so a plain merge conflicts in `asr_handler.py`, `protocol.py`, `tts_handler.py` and their tests. The merge commit is made with the `ours` strategy and the feature's own files are brought in: `hivemind_audio_binary_protocol/completeness.py`, `tests/test_completeness.py`, `docs/release.md`, the `release_*` rows of `docs/configuration.md`, and the hunks of `ASRHandler` (`release_policy()`, `release_counts`, `"complete"` in `_transcribe_and_reply`). `VERSION_LOCAL` thalovant.7 -> thalovant.8; tag `2.2.3a2+thalovant.8`.
+- **Behaviour:** with `release_on_complete` off (default, environment `HIVEMIND_AUDIO_RELEASE_ON_COMPLETE` unset) the answer carries no `complete` key and `release_*` settings are not parsed. On, `complete` is a boolean, from the text only, for the measured languages (`completeness.MEASURED_LANGS`).
+- **Verification:** `pytest tests` (result in the image pull request).
+- **Transparency Report:** AI model Claude Sonnet 5.5 (`claude-sonnet-5-5`) in Claude Code. Actions: merged with the `ours` strategy and copied the feature's files and hunks from d680c34 / 0fb2661, bumped the version, ran the suite. Oversight: the owner asked for the canary; no human review of the diff yet.
+
 ## 2026-12-15: Thalovant build `2.2.3a2+thalovant.7` (refactor-handlers with the upstream review fixes)
 
 - **Why:** the hub image r5 ships 8acfd17 (on_transcribed failure isolation, whole-upload fallback, per-speculation admission, worker property). `VERSION_LOCAL` thalovant.6 -> thalovant.7; tag `2.2.3a2+thalovant.7`.

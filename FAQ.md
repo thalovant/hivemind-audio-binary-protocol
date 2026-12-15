@@ -103,3 +103,7 @@ handler, so an intent that is not listed waits for the Mini's question as before
 
 The early run copies the context (place, region, units, session) of the Mini's previous question. A connection that
 has not asked yet has none, and a guess at the place could give another town's weather (`stats["no_context"]`).
+
+## Does the transcription answer carry a "complete" flag?
+
+Only with `release_on_complete` on (config key or `HIVEMIND_AUDIO_RELEASE_ON_COMPLETE=1`). Then `recognizer_loop:transcribe.response` `data` has `"complete": true` or `false`, decided from the words alone (`completeness.ReleasePolicy.check`), for the measured languages (`completeness.MEASURED_LANGS`) or `release_langs`. Off, or a language outside the list: the key is absent and a satellite keeps its own quiet window (see `docs/release.md`).
