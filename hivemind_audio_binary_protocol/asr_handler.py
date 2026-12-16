@@ -131,6 +131,7 @@ class ASRHandler:
         #: ``handle_transcribe_request`` has been answered, so nothing it does delays the words.
         self.on_transcribed: Optional[Callable[[HiveMindClientConnection, List[Tuple[str, float]]], None]] = None
 
+    @property
     def worker(self) -> SerialWorker:
         """The thread that runs the binary STT requests, started on first use."""
         worker = self._worker
@@ -145,7 +146,13 @@ class ASRHandler:
         """The ``release_*`` settings of the plugin's config block (``completeness.ReleasePolicy``), read once."""
         policy = self._release
         if policy is None:
-            policy = self._release = ReleasePolicy.from_config(getattr(self.host, "config", None) or {})
+            try:
+                policy = ReleasePolicy.from_config(getattr(self.host, "config", None) or {})
+            except (TypeError, ValueError, OverflowError):
+                # An optional hint must never cost the client its transcription.
+                LOG.warning("Invalid release settings. Disabling release_on_complete.")
+                policy = ReleasePolicy()
+            self._release = policy
             if policy.enabled:
                 LOG.info("release_on_complete is on: a satellite is told when the words read as a complete request")
         return policy
@@ -170,7 +177,7 @@ class ASRHandler:
                 except Exception as e2:
                     LOG.error(f"could not tell {client.peer} its STT failed: {e2}")
 
-        self.worker().submit(guarded)
+        self.worker.submit(guarded)
 
     def handle_transcribe_request(self, bin_data: bytes, sample_rate: int, sample_width: int, lang: str,
                                   client: HiveMindClientConnection) -> None:
@@ -221,7 +228,10 @@ class ASRHandler:
         m = Message("recognizer_loop:transcribe.response", data)
         client.send(HiveMessage(HiveMessageType.BUS, payload=m))
         if self.on_transcribed is not None:
-            self.on_transcribed(client, tx)
+            try:
+                self.on_transcribed(client, tx)
+            except Exception as e:  # the client has its answer: a failing hook must not send it a second one
+                LOG.exception(f"on_transcribed failed for {client.peer}: {e}")
 
     def handle_handle_request(self, bin_data: bytes, sample_rate: int, sample_width: int, lang: str,
                               client: HiveMindClientConnection) -> None:
@@ -331,8 +341,8 @@ class ASRHandler:
         Returns:
             Transcriptions, language, audio context, as ``decode``.
         """
-        if spec is not None:
-            incremental = self.incremental
+        incremental = self.incremental  # read once: stop_incremental() may clear it while this job waits in the queue
+        if spec is not None and incremental is not None:
             out = None
             try:
                 out = incremental.result(spec)

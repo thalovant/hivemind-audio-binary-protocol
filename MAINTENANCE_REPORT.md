@@ -1,5 +1,10 @@
 # Maintenance Report
 
+## 2026-12-16: integrate the audio handler review
+
+- Merged the handler changes, retained the hook safeguards and adapted the tests to the worker property. Disabled release hints ignore their settings. Invalid numeric settings or a malformed language list disable the optional hint without losing the transcript.
+- Codex ran the suite (266 passed) and repeated the 59 completeness tests with the release environment enabled and restricted to German. The feature remains off by default. No hardware or production change.
+
 ## 2026-12-15: release on complete (`release_on_complete`, branch `feat/release-on-complete`, off by default)
 
 - **Why:** the owner asked for the last 200 to 300 ms of a hands-free question: with the speculative STT the words are back about 350 ms after speech ends, and the Mini still holds them until 600 ms of quiet. If the hub says the words are a complete request, the Mini may act at once ([thalovant-esp32: docs/latency-levers.md], lever 11).
@@ -7,6 +12,25 @@
 - **Measured (made-up speech only):** 440 sentences in 11 languages cut at 4 200 word boundaries and transcribed by parakeet. The rule releases 94.8 % of finished questions and 43.4 % [41.4, 45.5] of pauses inside a question, which is about 2 % [0.8, 5.7] of turns released and then continued; with the end-of-sentence probability from the STT (not reported today) at 0.85 it releases 69 % of finished questions and 7.7 % of pauses, 0.37 % [0.13, 1.01] of turns. Details, noise and per-language figures: `docs/release.md`.
 - **Verification:** `pytest tests` all pass (see AUDIT.md for the count); `tests/test_completeness.py` has the cut-off cases (`What is the weather in.`, `Quelle heure est.`, `Set a timer for 5.`, ellipsis, no mark, too short) and the wiring through a real `ASRHandler`. Not run on a hub; not read by a Mini.
 - **Transparency Report:** AI model Claude Sonnet 5.5 (`claude-sonnet-5-5`) in Claude Code. Actions: designed the rule, wrote the module, the stop-lists (from the languages' grammar; unread by native speakers), the wiring and the tests; ran the measurement on the laptop (parakeet on CPU, made-up speech) and wrote it up. Oversight: none by a human yet; the owner asked for design, measurement and a flagged implementation, and will decide with the numbers. Nothing merged, tagged, versioned or deployed.
+
+## 2026-12-15: Thalovant build `2.2.3a2+thalovant.7` (refactor-handlers with the upstream review fixes)
+
+- **Why:** the hub image r5 ships 8acfd17 (on_transcribed failure isolation, whole-upload fallback, per-speculation admission, worker property). `VERSION_LOCAL` thalovant.6 -> thalovant.7; tag `2.2.3a2+thalovant.7`.
+- **Verification:** `pytest tests` result in the image pull request in thalovant/hivemind-runtime-image.
+- **Transparency Report:** AI model Claude Sonnet 5.5 (`claude-sonnet-5-5`) in Claude Code. Actions: bumped the version, built the wheel. Oversight: the coordinator named the commit; no human review of the bump.
+
+## 2026-12-15: review findings on #78 that also hold here (branch `thalovant/refactor-handlers`)
+
+- **Why:** CodeRabbit reviewed upstream PR #78 and several findings are in code this fork shares with #75 and #76. Each was checked against the code.
+- **Changed:** a failing `ASRHandler.on_transcribed` hook is logged and no longer sends a second, failed answer; the hub's admission is asked before every speculation (a client's rights can change in the middle of an upload); a speculation is reused only when no window that was not quiet ended after its audio (`QuietTracker.loud_end`), and a stray partial frame is judged on its own level; the installed `decode` wrapper is bound to the decoder it wraps, so a decode in flight survives `remove_tap`; a queued request that holds a speculation is transcribed whole when `stop_incremental` cleared the engine; one test no longer depends on which worker thread starts first. `release_on_complete` (finding 3 and the environment test) is not in this fork.
+- **Verification:** `pytest tests` 207 passed; with each rule removed, the test written for it fails.
+- **Transparency Report:** AI model Claude Sonnet 5.5 (`claude-sonnet-5-5`) in Claude Code. Actions: applied the upstream branch's fixes and tests here. Oversight: none by a human.
+
+## 2026-12-15: Thalovant build `2.2.3a2+thalovant.6` (the ASRHandler and TTSHandler refactor, no behaviour change)
+
+- **Why:** the hub image ships the refactor once, under the canary of the two flagged features. `VERSION_LOCAL` thalovant.5 -> thalovant.6 on top of fa0bc0d; the tag is `2.2.3a2+thalovant.6`.
+- **Verification:** `pytest tests` passes (see the image pull request in thalovant/hivemind-runtime-image for the installers and gate on this wheel).
+- **Transparency Report:** AI model Claude Sonnet 5.5 (`claude-sonnet-5-5`) in Claude Code. Actions: bumped the version, built the wheel. Oversight: the coordinator named the commit; no human review of the bump.
 
 ## 2026-12-15: ASRHandler and TTSHandler (branch `thalovant/refactor-handlers`)
 

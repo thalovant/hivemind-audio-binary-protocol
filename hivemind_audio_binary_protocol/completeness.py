@@ -176,7 +176,7 @@ def is_complete(text: str, lang: Optional[str], *, min_words: int = 2, min_chars
         return Verdict(False, "empty")
     if intent_matched is False:
         return Verdict(False, "no_intent")
-    if min_confidence > 0 and (confidence is None or confidence < min_confidence):
+    if min_confidence > 0 and (confidence is None or not confidence >= min_confidence):
         return Verdict(False, "low_confidence")
     t = t.rstrip(CLOSERS + " ")
     if t.endswith(ELLIPSIS):
@@ -234,12 +234,18 @@ class ReleasePolicy:
         ``release_min_words`` (2), ``release_require_punctuation`` (true) and ``release_min_confidence`` (0)."""
         env = os.environ if env is None else env
         enabled = cfg.get("release_on_complete", env.get("HIVEMIND_AUDIO_RELEASE_ON_COMPLETE", ""))
+        if not _truthy(enabled):
+            return cls()
         listed = _langs(cfg.get("release_langs") or env.get("HIVEMIND_AUDIO_RELEASE_LANGS", ""))
-        return cls(enabled=_truthy(enabled),
+        words = int(cfg.get("release_min_words", 2))
+        threshold = float(cfg.get("release_min_confidence", 0.0))
+        if words < 1 or not 0 <= threshold <= 1:
+            raise ValueError("invalid release threshold")
+        return cls(enabled=True,
                    langs=frozenset() if "*" in listed else (listed or MEASURED_LANGS),
-                   min_words=int(cfg.get("release_min_words", 2)),
+                   min_words=words,
                    require_terminal=_truthy(cfg.get("release_require_punctuation", True)),
-                   min_confidence=float(cfg.get("release_min_confidence", 0.0)))
+                   min_confidence=threshold)
 
     def check(self, transcriptions: Iterable[Any], lang: Optional[str],
               intent_matched: Optional[bool] = None) -> Optional[bool]:

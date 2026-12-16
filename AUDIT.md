@@ -2,7 +2,7 @@
 
 ## Release on complete (`release_on_complete`, off by default)
 
-Tests: `pytest tests` 225 passed with hivemind-bus-client 1.3.1a1 (170 before, 55 new in `tests/test_completeness.py`); the shared test venvs with bus-client 1.2.12a1 fail 49 older tests the same way before and after this change. Measurement: made-up speech through parakeet, `docs/release.md`.
+After integration on 2026-12-16, all 266 tests passed, including 59 completeness cases. Original tests: `pytest tests` 225 passed with hivemind-bus-client 1.3.1a1 (170 before, 55 new in `tests/test_completeness.py`); the shared test venvs with bus-client 1.2.12a1 fail 49 older tests the same way before and after this change. Measurement: made-up speech through parakeet, `docs/release.md`.
 
 | Finding | Evidence |
 | --- | --- |

@@ -10,6 +10,12 @@ from hivemind_audio_binary_protocol.completeness import (MEASURED_LANGS, STOPWOR
 from tests.test_stt_off_transport import PCM, bus_replies, make_client
 
 
+@pytest.fixture(autouse=True)
+def clean_release_environment(monkeypatch):
+    monkeypatch.delenv("HIVEMIND_AUDIO_RELEASE_ON_COMPLETE", raising=False)
+    monkeypatch.delenv("HIVEMIND_AUDIO_RELEASE_LANGS", raising=False)
+
+
 @pytest.mark.parametrize("text,lang", [
     ("What time is it?", "en-US"),
     ("Please turn off the lights in the living room.", "en"),
@@ -180,7 +186,7 @@ def answer(text: str, config=None, lang: str = "en-US", confidence: float = 1.0)
     handler = ASRHandler(Host(SayingSTT(text, confidence), config))
     client = make_client()
     handler.handle_transcribe_request(PCM, 16000, 2, lang, client)
-    handler.worker().join()
+    handler.worker.join()
     reply, = bus_replies(client, "recognizer_loop:transcribe.response")
     assert all(m.msg_type == HiveMessageType.BUS for m in client.sent)
     return handler, reply.data
@@ -215,3 +221,13 @@ def test_the_flag_follows_the_language_list_and_the_confidence() -> None:
     assert data["complete"] is False                            # the STT is not sure the sentence ended
     _, data = answer("Quelle heure est-il ?", cfg, lang="fr-FR", confidence=0.95)
     assert data["complete"] is True
+
+@pytest.mark.parametrize("settings", [
+    {"release_min_words": "invalid"}, {"release_langs": 3},
+    {"release_min_confidence": "invalid"}, {"release_min_confidence": "nan"},
+])
+def test_bad_release_settings_preserve_the_transcription(settings):
+    assert ReleasePolicy.from_config({"release_on_complete": False, **settings}, env={}) == ReleasePolicy()
+    handler, data = answer("What time is it?", {"release_on_complete": True, **settings})
+    assert data["transcriptions"] == [("What time is it?", 1.0)]
+    assert "complete" not in data and not handler.release_policy().enabled
