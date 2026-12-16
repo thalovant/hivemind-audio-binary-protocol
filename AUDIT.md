@@ -1,5 +1,17 @@
 # Audit
 
+## Release on complete (`release_on_complete`, off by default)
+
+After integration on 2026-12-16, all 266 tests passed, including 59 completeness cases. Original tests: `pytest tests` 225 passed with hivemind-bus-client 1.3.1a1 (170 before, 55 new in `tests/test_completeness.py`); the shared test venvs with bus-client 1.2.12a1 fail 49 older tests the same way before and after this change. Measurement: made-up speech through parakeet, `docs/release.md`.
+
+| Finding | Evidence |
+| --- | --- |
+| Known limit: the text rule releases about 43 % of the pauses inside a question (11 languages, clean made-up speech). Most are a first half that is a request in itself; a text rule cannot tell. A satellite that acts on the flag starts a skill on part of a question about 2 % of turns (3 of 63 logged turns had a pause of 300 to 600 ms), and drops the reply when the person goes on | `completeness.is_complete`; `tests/test_completeness.py::test_what_the_rule_cannot_know`; `docs/release.md` |
+| Known limit: `release_min_confidence` has no effect until the STT server reports a confidence; the plugin's is 1.0 for every answer. The end-of-sentence probability that would work (0.85 brings the false releases under 0.5 % of turns) has a different scale per language and voice | `ReleasePolicy.check`; `tests/test_completeness.py::test_confidence_gate`; `docs/release.md`, "The rule against the others" |
+| Known limit: the stop-lists are written from grammar, not read by native speakers, and checked on made-up speech only; Thai has no list and is never released; ar az ca fa gl he id ja ko tr vi zh are outside parakeet's 25 languages and untested (so `release_langs` defaults to the 11 measured languages, `MEASURED_LANGS`) | `completeness.STOPWORDS`, `supported`; `docs/release.md`, per language |
+| Spanish, Italian, Portuguese, Catalan, Galician and Dutch lists leave out the copula and demonstratives on purpose ("qué hora es", "che ore sono", "hoe laat is het" end with them); a request cut after "cuál es" is released | `completeness._STOP`; the first run of `tests/test_completeness.py` failed on them |
+| No new network or file access; logs carry reason codes and counts, never the words | `ASRHandler.release_counts`, `Verdict.reason` |
+
 ## Incremental STT (`stt_incremental`, off by default)
 
 Tests: `pytest tests` 129 passed (`tests/test_stt_incremental.py` 62).

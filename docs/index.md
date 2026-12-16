@@ -13,6 +13,9 @@ thalovant/hivemind-runtime-image vendors ([hivemind-runtime-image: docs/hub-audi
   `tts_prefetch_workers`, `tts_join_timeout` and `tts_result_ttl`.
 - [Early skill](early_skill.md): `early_skill`, a read-only answer started when the words exist and held for the
   satellite's question (`EarlyTurns`); off by default, nothing allowed by default.
+- [Release on complete](release.md): `release_on_complete`, a `"complete"` flag on the transcription answer when the
+  words read as a finished request (`completeness.is_complete`, `ReleasePolicy`); off by default; measurements of how
+  often it fires on a question cut at a pause.
 - [Operations](operations.md): choosing plugins, satellites, access keys.
 - [Quick facts](../QUICK_FACTS.md), [FAQ](../FAQ.md), [Audit](../AUDIT.md), [Suggestions](../SUGGESTIONS.md),
   [Maintenance report](../MAINTENANCE_REPORT.md).
