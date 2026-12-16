@@ -22,6 +22,7 @@ from ovos_plugin_manager.utils.audio import AudioData
 from ovos_utils.log import LOG
 
 from hivemind_audio_binary_protocol.completeness import ReleasePolicy
+from hivemind_audio_binary_protocol.wake_strip import WakeStrip
 from hivemind_audio_binary_protocol.incremental import (DEFAULT_COOLDOWN_SECONDS, DEFAULT_MAX_SPECULATIONS,
                                                         DEFAULT_MAX_TAIL_MS, DEFAULT_MIN_AUDIO_MS,
                                                         DEFAULT_QUIET_MS, DEFAULT_SLOW_MS, DEFAULT_WAIT_SECONDS,
@@ -123,6 +124,8 @@ class ASRHandler:
         self._release: Optional[ReleasePolicy] = None
         #: How many answers were flagged complete or not (``True``/``False``); counts only, never the words.
         self.release_counts: "Counter[bool]" = Counter()
+        #: ``strip_wake``: a wake-word-like head is dropped from the words (off unless configured), read on first use.
+        self._wake_strip: Optional[WakeStrip] = None
         #: Called with the client, on the transport thread, for each ``handle_transcribe_request`` whose
         #: format is accepted, before its audio is queued. For a feature that must be ready before the
         #: question this request leads to can arrive.
@@ -150,6 +153,15 @@ class ASRHandler:
             if policy.enabled:
                 LOG.info("release_on_complete is on: a satellite is told when the words read as a complete request")
         return policy
+
+    def wake_strip(self) -> WakeStrip:
+        """The ``strip_wake`` settings of the plugin's config block (``wake_strip.WakeStrip``), read once."""
+        settings = self._wake_strip
+        if settings is None:
+            settings = self._wake_strip = WakeStrip.from_config(getattr(self.host, "config", None) or {})
+            if settings.enabled:
+                LOG.info("strip_wake is on: a wake-word-like head is dropped from the words")
+        return settings
 
     def run(self, job: Callable[[], None], on_error: Callable[[], None],
             client: HiveMindClientConnection) -> None:
@@ -214,6 +226,7 @@ class ASRHandler:
                               spec: Optional[Speculation] = None) -> None:
         """The STT thread's half of ``handle_transcribe_request``."""
         tx, lang, _ = self.transcription_of(bin_data, sample_rate, sample_width, lang, spec)
+        tx = self.wake_strip().apply_all(tx)
         m = Message("recognizer_loop:transcribe.response", {"transcriptions": tx, "lang": lang})
         policy = self.release_policy()
         if policy.enabled:
@@ -266,6 +279,7 @@ class ASRHandler:
         """The STT thread's half of ``handle_handle_request``."""
         host = self.host
         tx, lang, audio_context = self.transcription_of(bin_data, sample_rate, sample_width, lang, spec)
+        tx = self.wake_strip().apply_all(tx)
         if tx:
             utts = [t[0].rstrip(" '\"").lstrip(" '\"") for t in tx]
             utts, context = host.transform_utterances(utts, lang)

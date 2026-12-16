@@ -1,5 +1,16 @@
 # Audit
 
+## Strip wake (`strip_wake`, off by default)
+
+Tests: `pytest tests --ignore=tests/e2e` 309 passed, `pytest tests/e2e` 27 passed (`tests/test_wake_strip.py` 62).
+
+| Finding | Evidence |
+| --- | --- |
+| Known limit: the hub does not know whether a turn began with the wake word, so a turn without it that starts with `movement`, `vant` or a word within 3 edits of "thalovant" loses that word | `strip_wake_head`, `looks_like_wake_word`; `tests/test_wake_strip.py::test_movement_is_only_dropped_as_the_first_word_alone` |
+| Known limit: `movement` is a real word; "movement of the glacier ..." is stripped when the option is on | `OBSERVED_MISHEARINGS` |
+| Known limit: the rule is a copy of the firmware's C rule, kept equal by a table of its host test; a change in `thalovant-esp32` `main/wake_strip.c` must be made here too, or the early run's words differ from the question's and the run is dropped (a lost saving, not a wrong answer) | `tests/test_wake_strip.py::FIRMWARE_STRIPS`, `FIRMWARE_KEEPS` |
+| Not covered: a question the recogniser mis-hears after the head ("what team is it") is not repaired | `docs/wake_strip.md` |
+
 ## Incremental STT (`stt_incremental`, off by default)
 
 Tests: `pytest tests` 129 passed (`tests/test_stt_incremental.py` 62).
