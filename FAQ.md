@@ -1,5 +1,11 @@
 # FAQ
 
+## Why does "Thalovant, what time is it" answer slower than "what time is it"?
+
+The intent probe of the early skill saw the head word: padatious gives 1.00 for the bare question and 0.54 to 0.68
+with a head word (measured offline), which moves it from the high to the low level. Switch on `strip_wake`
+(`HIVEMIND_AUDIO_STRIP_WAKE=1`) or list the exact word in `early_skill_wake_words`; see [docs/wake_strip.md](docs/wake_strip.md).
+
 ## Why is there a Thalovant fork of the audio binary protocol?
 
 To ship the TTS prefetch and the latency fixes to Thalovant hubs before upstream releases them. This branch,
