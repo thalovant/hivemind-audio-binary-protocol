@@ -215,10 +215,15 @@ class ASRHandler:
         """The STT thread's half of ``handle_transcribe_request``."""
         tx, lang, _ = self.transcription_of(bin_data, sample_rate, sample_width, lang, spec)
         m = Message("recognizer_loop:transcribe.response", {"transcriptions": tx, "lang": lang})
-        complete = self.release_policy().check(tx, lang)
-        if complete is not None:
-            m.data["complete"] = complete
-            self.release_counts[complete] += 1
+        policy = self.release_policy()
+        if policy.enabled:
+            complete, reason = policy.explain(tx, lang)
+            # The verdict and its rule, never the words: what a hub's operator reads to see why a question was or was not
+            # called complete (the language tag is the device's, a setting, not speech).
+            LOG.info(f"release_on_complete: lang={lang!r} complete={complete} reason={reason}")
+            if complete is not None:
+                m.data["complete"] = complete
+                self.release_counts[complete] += 1
         client.send(HiveMessage(HiveMessageType.BUS, payload=m))
         if self.on_transcribed is not None:
             try:

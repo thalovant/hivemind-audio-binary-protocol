@@ -31,7 +31,7 @@ probe) can only take a yes back: it never turns a no into a yes.
 import os
 import re
 from dataclasses import dataclass
-from typing import Any, Dict, FrozenSet, Iterable, Mapping, Optional
+from typing import Any, Dict, FrozenSet, Iterable, Mapping, Optional, Tuple
 
 #: Sentence-final marks: Latin, full-width (CJK), Arabic question mark and full stop, Devanagari danda.
 TERMINAL = ".?!。？！．｡؟۔।"
@@ -247,18 +247,25 @@ class ReleasePolicy:
               intent_matched: Optional[bool] = None) -> Optional[bool]:
         """``True``/``False`` for the best transcription's completeness, or ``None`` when the policy says nothing
         (off, a language not released, no words): the reply then carries no ``complete`` key at all."""
+        return self.explain(transcriptions, lang, intent_matched)[0]
+
+    def explain(self, transcriptions: Iterable[Any], lang: Optional[str],
+                intent_matched: Optional[bool] = None) -> Tuple[Optional[bool], str]:
+        """``check``'s answer and the code of the rule that decided it (``policy_off``, ``language_not_released``,
+        ``no_words``, or ``Verdict.reason``): short codes, safe to log, never the words."""
         if not self.enabled:
-            return None
+            return None, "policy_off"
         code = language_of(lang)
         if self.langs and code not in self.langs:
-            return None
+            return None, "language_not_released"
         best = next(iter(transcriptions), None)
         text = best[0] if isinstance(best, (list, tuple)) and best else best
         if not isinstance(text, str) or not text.strip():
-            return None
+            return None, "no_words"
         confidence = best[1] if isinstance(best, (list, tuple)) and len(best) > 1 else None
         if not isinstance(confidence, (int, float)):
             confidence = None
-        return is_complete(text, lang, min_words=self.min_words, require_terminal=self.require_terminal,
-                           intent_matched=intent_matched, confidence=confidence,
-                           min_confidence=self.min_confidence).complete
+        verdict = is_complete(text, lang, min_words=self.min_words, require_terminal=self.require_terminal,
+                              intent_matched=intent_matched, confidence=confidence,
+                              min_confidence=self.min_confidence)
+        return verdict.complete, verdict.reason

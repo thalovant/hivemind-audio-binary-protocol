@@ -1,5 +1,11 @@
 # Maintenance Report
 
+## 2026-12-15: Thalovant build `2.2.3a2+thalovant.9` (release_on_complete says why, in the hub's log)
+
+- **Why:** the first timing run on the owner's Mini (`THALOVANT_RELEASE_ON_COMPLETE=y`) with the owner's hub on r6-rtc saw every answer as "not called complete". Checked offline: the pod has the env and the digest; every spelling of the English tag (`en`, `en-US`, `en-GB`, `en_GB`, `EN`) is flagged (`language_of`, `MEASURED_LANGS` holds `en`); the serialized answer `{"data": {..., "complete": true}}` is read by the firmware's `release_words_complete()`; parakeet on the timing clip, cut 200 ms after the speech, gives a text with a final `?` that `is_complete` accepts. The hub's real STT text is what none of these checks can see, so the hub now logs each verdict and its rule code: `release_on_complete: lang='en-GB' complete=False reason=no_terminal` (`ReleasePolicy.explain`, `ASRHandler._transcribe_and_reply`): never the words.
+- **Verification:** `pytest tests` (result in the image pull request); `tests/test_completeness.py` covers every English tag spelling, the reason codes, and that the log has no words.
+- **Transparency Report:** AI model Claude Sonnet 5.5 (`claude-sonnet-5-5`) in Claude Code. Actions: added `explain()` and the log line, tests, version bump. Oversight: none by a human yet.
+
 ## 2026-12-15: Thalovant build `2.2.3a2+thalovant.8` (release_on_complete on the refactored handlers, off by default)
 
 - **Why:** the owner asked for "release on complete" on his own Mini and hub (canary). The feature is upstream PR #78 (`feat/release-on-complete-upstream` d680c34, with its review fixes), built on a lineage that differs from this fork's refactored handlers (a smaller TTS prefetch, no early skill), so a plain merge conflicts in `asr_handler.py`, `protocol.py`, `tts_handler.py` and their tests. The merge commit is made with the `ours` strategy and the feature's own files are brought in: `hivemind_audio_binary_protocol/completeness.py`, `tests/test_completeness.py`, `docs/release.md`, the `release_*` rows of `docs/configuration.md`, and the hunks of `ASRHandler` (`release_policy()`, `release_counts`, `"complete"` in `_transcribe_and_reply`). `VERSION_LOCAL` thalovant.7 -> thalovant.8; tag `2.2.3a2+thalovant.8`.

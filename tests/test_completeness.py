@@ -242,3 +242,37 @@ def test_the_stt_answers_normally_when_a_release_setting_is_malformed_and_the_fe
 def test_the_environment_does_not_leak_into_a_test(monkeypatch) -> None:
     import os
     assert "HIVEMIND_AUDIO_RELEASE_ON_COMPLETE" not in os.environ and "HIVEMIND_AUDIO_RELEASE_LANGS" not in os.environ
+
+
+@pytest.mark.parametrize("tag", ["en", "en-US", "en-GB", "en_GB", "EN", "en-us"])
+def test_every_spelling_of_the_english_tag_is_flagged(tag: str) -> None:
+    """The device's tag (what the Mini sends, ``en-US``, or what a setting spells ``en_GB``) is read by its language part."""
+    _, data = answer("What time is it?", {"release_on_complete": True}, lang=tag)
+    assert data["complete"] is True and data["lang"] == tag
+
+
+def test_explain_says_which_rule_decided() -> None:
+    policy = ReleasePolicy(enabled=True)
+    assert policy.explain([("What time is it?", 1.0)], "en-GB") == (True, "complete")
+    assert policy.explain([("what time is it", 1.0)], "en-GB") == (False, "no_terminal")  # the STT gave no mark
+    assert policy.explain([("What time is it?", 1.0)], "ja-JP") == (None, "language_not_released")
+    assert policy.explain([("", 1.0)], "en-US") == (None, "no_words")
+    assert ReleasePolicy().explain([("What time is it?", 1.0)], "en-US") == (None, "policy_off")
+
+
+def test_the_log_names_the_verdict_and_the_rule_never_the_words(monkeypatch: pytest.MonkeyPatch) -> None:
+    lines = []
+    monkeypatch.setattr("hivemind_audio_binary_protocol.asr_handler.LOG.info", lines.append)
+    answer("Zoé Bérubé closes the window now.", {"release_on_complete": True}, lang="en-GB")
+    answer("zoé bérubé closes the window", {"release_on_complete": True}, lang="en-GB")
+    mine = [x for x in lines if x.startswith("release_on_complete: lang=")]
+    assert mine == ["release_on_complete: lang='en-GB' complete=True reason=complete",
+                    "release_on_complete: lang='en-GB' complete=False reason=no_terminal"]
+    assert not any("Bérubé" in x or "window" in x for x in lines)
+
+
+def test_nothing_is_logged_with_the_setting_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    lines = []
+    monkeypatch.setattr("hivemind_audio_binary_protocol.asr_handler.LOG.info", lines.append)
+    answer("What time is it?")
+    assert not [x for x in lines if x.startswith("release_on_complete: lang=")]
