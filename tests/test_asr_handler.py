@@ -41,6 +41,18 @@ def test_serial_worker_runs_jobs_in_order_and_survives_a_failing_job() -> None:
     assert ran == [1, 2]
 
 
+def test_a_job_that_exits_releases_its_waiter_and_leaves_the_worker_running() -> None:
+    worker = SerialWorker("test-worker")
+    ran: list = []
+
+    def leave() -> None:
+        raise SystemExit("a plugin called sys.exit")
+
+    assert worker.submit(leave).wait(5)
+    assert worker.submit(lambda: ran.append(1)).wait(5)
+    assert ran == [1]
+
+
 def test_handler_transcribes_and_replies_off_the_calling_thread() -> None:
     stt = HeldSTT()
     stt.gate.clear()
@@ -177,3 +189,17 @@ def test_a_failing_on_transcribed_hook_does_not_send_a_second_answer() -> None:
     handler.worker.join()
     replies = bus_replies(client, "recognizer_loop:transcribe.response")
     assert len(replies) == 1 and "error" not in replies[0].data and replies[0].data["transcriptions"]
+
+
+def test_a_failing_on_transcribe_request_hook_does_not_lose_the_request() -> None:
+    handler = ASRHandler(Host(HeldSTT()))
+    client = make_client()
+
+    def boom(c) -> None:
+        raise RuntimeError("the hook failed")
+
+    handler.on_transcribe_request = boom
+    handler.handle_transcribe_request(PCM, 16000, 2, "fr-fr", client)
+    handler.worker.join()
+    reply, = bus_replies(client, "recognizer_loop:transcribe.response")
+    assert reply.data["transcriptions"]

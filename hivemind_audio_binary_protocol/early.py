@@ -30,6 +30,7 @@ import copy
 import fnmatch
 import hashlib
 import json
+import os
 import re
 import threading
 import time
@@ -78,6 +79,11 @@ _HUB_CONTEXT_KEYS = ("peer", "source", "destination", "utterance_id")
 PROBING, RUNNING, ADOPTED, DEAD = "probing", "running", "adopted", "dead"
 
 _local = threading.local()
+
+
+def early_skill_by_environment() -> bool:
+    """True when ``HIVEMIND_AUDIO_EARLY_SKILL`` switches the feature on, for a config without the key."""
+    return os.environ.get("HIVEMIND_AUDIO_EARLY_SKILL", "").lower() in ("1", "true", "yes", "on")
 
 
 def normalize_text(text: str) -> str:

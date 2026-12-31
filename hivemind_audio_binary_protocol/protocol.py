@@ -27,13 +27,16 @@ from ovos_plugin_manager.utils.audio import AudioData
 from ovos_plugin_manager.vad import OVOSVADFactory
 from ovos_plugin_manager.wakewords import OVOSWakeWordFactory
 from ovos_simple_listener import SimpleListener, ListenerCallbacks
+from ovos_spec_tools.messages import SpecMessage
 from ovos_utils.fakebus import FakeBus
 from ovos_utils.log import LOG
 
-from hivemind_audio_binary_protocol.incremental import IncrementalSTT
-from hivemind_audio_binary_protocol.tts_handler import MAX_PENDING_PREFETCH, TTSHandler  # noqa: F401
-from hivemind_audio_binary_protocol.early import (DEFAULT_PROBE_SECONDS, DEFAULT_TTL_SECONDS, EarlyTurns)
-from hivemind_audio_binary_protocol.asr_handler import ASRHandler, SerialWorker, STT_MAX_PENDING  # noqa: F401
+from hivemind_audio_binary_protocol.agent_requests import AgentRequests, b64_speech_answer
+from hivemind_audio_binary_protocol.asr_handler import words, ASRHandler, SerialWorker, STT_MAX_PENDING  # noqa: F401
+from hivemind_audio_binary_protocol.early import (DEFAULT_PROBE_SECONDS, DEFAULT_TTL_SECONDS, EarlyTurns,
+                                                  early_skill_by_environment)
+from hivemind_audio_binary_protocol.incremental import IncrementalSTT, enabled_by_environment
+from hivemind_audio_binary_protocol.tts_handler import TTSHandler
 from hivemind_audio_binary_protocol.transformers import (AudioTransformersService,
                                                          DialogTransformersService,
                                                          MetadataTransformersService,
@@ -56,12 +59,32 @@ def _is_supported_audio_format(sample_rate: int, sample_width: int) -> bool:
 _HANDLER_LOCK = threading.Lock()
 
 
+class ListenerSTT:
+    """The STT plugin as one client's listener calls it, with a note of whether the
+    last transcription failed."""
+
+    def __init__(self, stt: STT) -> None:
+        self.stt = stt
+        self.failed = False
+
+    @property
+    def lang(self) -> str:
+        return self.stt.lang
+
+    def transcribe(self, audio: AudioData) -> List[Tuple[str, float]]:
+        self.failed = True  # the listener takes an exception as "no words"
+        transcriptions = words(self.stt.transcribe(audio, self.lang))
+        self.failed = False
+        return transcriptions
+
+
 class AudioCallbacks(ListenerCallbacks):
     """
     Callbacks for handling various stages of audio recognition
     """
 
-    def __init__(self, bus: Optional[Union[MessageBusClient, FakeBus]] = None) -> None:
+    def __init__(self, bus: Optional[Union[MessageBusClient, FakeBus]] = None,
+                 stt: Optional[ListenerSTT] = None) -> None:
         """
         Initialize AudioCallbacks with an optional message bus.
         
@@ -69,6 +92,7 @@ class AudioCallbacks(ListenerCallbacks):
             bus: Message bus client used to emit and receive messages. If omitted, a FakeBus bound to a new Session is created for testing or isolated use.
         """
         self.bus = bus or FakeBus(session=Session())
+        self.stt = stt
 
     def listen_callback(cls):
         """
@@ -98,8 +122,10 @@ class AudioCallbacks(ListenerCallbacks):
         Parameters:
             audio (AudioData): The audio that failed transcription; provided for context but not returned.
         """
-        LOG.error("STT Failure")
-        cls.bus.emit(Message("recognizer_loop:speech.recognition.unknown"))
+        failed = cls.stt is not None and cls.stt.failed
+        LOG.info("STT failed" if failed else "No words heard")
+        cls.bus.emit(Message("recognizer_loop:speech.recognition.unknown",
+                             {"error": "stt_failed"} if failed else {}))
 
     def text_callback(cls, utterance: str, lang: str):
         """
@@ -287,13 +313,13 @@ class AudioBinaryProtocol(BinaryDataHandlerProtocol):
             self.tts_transformers = TTSTransformersService(
                 self.agent_protocol.bus, self.plugins.tts_transformers)
 
-        if self.config.get("stt_incremental", os.environ.get("HIVEMIND_AUDIO_STT_INCREMENTAL", "").lower() in
-                           ("1", "true", "yes", "on")):
+        if self.config.get("stt_incremental", False) or (
+                "stt_incremental" not in self.config and enabled_by_environment()):
             self._start_incremental()
 
         self._early: Optional[EarlyTurns] = None
-        if self.config.get("early_skill", os.environ.get("HIVEMIND_AUDIO_EARLY_SKILL", "").lower() in
-                           ("1", "true", "yes", "on")):
+        if self.config.get("early_skill", False) or (
+                "early_skill" not in self.config and early_skill_by_environment()):
             self._start_early()
 
         # ensure client audio listener is closed when client disconnects
@@ -312,7 +338,9 @@ class AudioBinaryProtocol(BinaryDataHandlerProtocol):
 
             self.callbacks.on_disconnect = wrapper
 
-        # agent protocol payloads with binary audio results
+        # agent protocol payloads with binary audio results. The agent can send
+        # them too, and a hivemind-core that does not call
+        # ``handle_agent_message`` sends the ones of the clients here
         self.agent_protocol.bus.on("recognizer_loop:b64_audio", self.handle_audio_b64)
         self.agent_protocol.bus.on("recognizer_loop:b64_transcribe", self.handle_transcribe_b64)
         self.agent_protocol.bus.on("speak:b64_audio", self.handle_speak_b64)
@@ -422,12 +450,13 @@ class AudioBinaryProtocol(BinaryDataHandlerProtocol):
         ww_cfg = self.config["hotwords"][self.plugins.wakeword]
         LOG.debug(f"Loading client Wake Word '{self.plugins.wakeword}': {ww_cfg}")
 
+        stt = ListenerSTT(self.plugins.stt)
         AudioBinaryProtocol.listeners[client.peer] = SimpleListener(
             mic=FakeMicrophone(),
             vad=self.plugins.vad,
             wakeword=OVOSWakeWordFactory.create_hotword(self.plugins.wakeword, self.config["hotwords"]),
-            stt=self.plugins.stt,
-            callbacks=AudioCallbacks(bus)
+            stt=stt,
+            callbacks=AudioCallbacks(bus, stt)
         )
         AudioBinaryProtocol.listeners[client.peer].start()
 
@@ -521,7 +550,7 @@ class AudioBinaryProtocol(BinaryDataHandlerProtocol):
         return self.tts_handler.get_tts(message)
 
     def handle_speak_prefetch(self, message: Message) -> None:
-        """Queue a reply sentence's synthesis as the hub forwards it (``TTSHandler.prefetch``).
+        """Queue a reply sentence's synthesis as the server forwards it (``TTSHandler.prefetch``).
 
         Args:
             message: A ``speak`` or ``ovos.utterance.speak`` from the agent.
@@ -549,49 +578,74 @@ class AudioBinaryProtocol(BinaryDataHandlerProtocol):
 
         return encoded
 
-    def transcribe_b64_audio(self, message: Optional[Message] = None) -> List[Tuple[str, float]]:
+    def transcribe_b64_audio(self, message: Message,
+                             answer: Optional[Dict[str, Any]] = None) -> List[Tuple[str, float]]:
         """
         Transcribe Base64-encoded audio data.
 
         Args:
-            message (Message, optional): A Mycroft Message object containing 'audio' (Base64) and optional 'lang'.
+            message (Message): A Mycroft Message object containing 'audio' (Base64) and optional 'lang'.
+            answer (dict, optional): Gets the language of the transcription as ``lang``.
 
         Returns:
-            List[Tuple[str, float]]: List of transcribed utterances with confidence scores, or an
-            empty list if the payload is malformed or declares an unsupported audio format
-            (mirrors the binary STT paths' rejection instead of raising or misreading the bytes).
+            List[Tuple[str, float]]: Transcribed utterances with confidence scores, empty when no words were heard.
+
+        Raises:
+            Exception: when the payload cannot be decoded or the STT plugin fails.
         """
-        b64audio = message.data["audio"]
-        lang = message.data.get("lang", self.plugins.stt.lang)
-        sample_rate = message.data.get("sample_rate", 16000)
-        sample_width = message.data.get("sample_width", 2)
+        s = time.monotonic()
+        wav_data = pybase64.b64decode(message.data["audio"])
+        LOG.debug(f"b64 decoding took: {time.monotonic() - s} seconds")
 
-        if not _is_supported_audio_format(sample_rate, sample_width):
-            LOG.error(f"Rejecting b64 audio: unsupported format "
-                      f"({sample_rate}, {sample_width}), "
-                      f"expected: ({SAMPLE_RATE}, {SAMPLE_WIDTH})")
-            self.hm_protocol.agent_protocol.bus.emit(
-                Message("recognizer_loop:speech.recognition.unknown",
-                        {"error": "unsupported_audio_format",
-                         "sample_rate": SAMPLE_RATE, "sample_width": SAMPLE_WIDTH}))
-            return []
-
-        try:
-            s = time.monotonic()
-            wav_data = pybase64.b64decode(b64audio)
-            LOG.debug(f"b64 decoding took: {time.monotonic() - s} seconds")
-        except Exception as e:
-            LOG.exception(f"failed to decode b64 audio: {e}")
-            self.hm_protocol.agent_protocol.bus.emit(
-                Message("recognizer_loop:speech.recognition.unknown",
-                        {"error": "invalid_b64_audio"}))
-            return []
-
-        audio = AudioData(wav_data, sample_rate, sample_width)
+        audio = AudioData(wav_data,
+                          message.data.get("sample_rate", SAMPLE_RATE),
+                          message.data.get("sample_width", SAMPLE_WIDTH))
         audio, context = self.transform_audio(audio)
-        if context.get("stt_lang") and not message.data.get("lang"):
-            lang = context["stt_lang"]
-        return self.plugins.stt.transcribe(audio, lang)
+        lang = self._b64_request_lang(message) or context.get("stt_lang") or self.plugins.stt.lang
+        if answer is not None:
+            answer["lang"] = lang
+        return words(self.plugins.stt.transcribe(audio, lang))
+
+    @staticmethod
+    def _b64_request_lang(message: Message) -> Optional[str]:
+        return get_message_lang(message) if message.data.get("lang") else None
+
+    def is_connected(self, client: HiveMindClientConnection) -> bool:
+        """False also when a later connection has the same peer name."""
+        return self.hm_protocol.clients.get(client.peer) is client
+
+    def is_revoked(self, client: HiveMindClientConnection) -> bool:
+        """True when the client no longer has the access key of this connection.
+
+        No row is not a revoke: some databases report a failed read as no row.
+        """
+        user = client.resolve_user(self.hm_protocol.db, force=True)
+        return user is not None and user.api_key != client.key
+
+    def _send(self, client: HiveMindClientConnection, payload: HiveMessage) -> None:
+        """Send ``payload`` to the connection that asked for it, if it is still there."""
+        if self.is_connected(client):
+            client.send(payload)
+        else:
+            LOG.info(f"{client.peer} left before its answer was ready")
+
+    def _answer(self, client: Optional[HiveMindClientConnection], answer: Message) -> None:
+        """Send ``answer`` to ``client``; to the agent bus when no client asked."""
+        if client is None:
+            self.hm_protocol.agent_protocol.bus.emit(answer)
+        else:
+            self._send(client, HiveMessage(HiveMessageType.BUS, payload=answer))
+
+    def _b64_format_error(self, message: Message) -> Optional[Dict[str, Any]]:
+        """The error fields for a stated audio format that cannot be processed, else None."""
+        sample_rate = message.data.get("sample_rate", SAMPLE_RATE)
+        sample_width = message.data.get("sample_width", SAMPLE_WIDTH)
+        if _is_supported_audio_format(sample_rate, sample_width):
+            return None
+        LOG.error(f"Rejecting b64 audio: unsupported format ({sample_rate}, {sample_width}), "
+                  f"expected: ({SAMPLE_RATE}, {SAMPLE_WIDTH})")
+        return {"error": "unsupported_audio_format",
+                "sample_rate": SAMPLE_RATE, "sample_width": SAMPLE_WIDTH}
 
     ###############
     def handle_microphone_input(self, bin_data: bytes, sample_rate: int, sample_width: int,
@@ -638,7 +692,7 @@ class AudioBinaryProtocol(BinaryDataHandlerProtocol):
 
     @property
     def asr_handler(self) -> ASRHandler:
-        """The helper that runs binary STT requests off the transport thread, made on first use."""
+        """The helper that runs binary STT requests on one worker thread, made on first use."""
         handler = self.__dict__.get("_asr_handler")
         if handler is None:
             with _HANDLER_LOCK:
@@ -702,11 +756,6 @@ class AudioBinaryProtocol(BinaryDataHandlerProtocol):
                                   client: HiveMindClientConnection) -> None:
         """Transcribe binary audio and inject the utterance into the message bus (``ASRHandler``).
 
-        Called on the transport thread, which only checks the stated format
-        here: the transcription runs on the STT thread (``_run_stt``). An STT
-        failure is answered like an empty transcription, with
-        ``recognizer_loop:speech.recognition.unknown``.
-
         Args:
             bin_data: Raw audio data.
             sample_rate: Sample rate of the audio.
@@ -716,51 +765,141 @@ class AudioBinaryProtocol(BinaryDataHandlerProtocol):
         """
         self.asr_handler.handle_handle_request(bin_data, sample_rate, sample_width, lang, client)
 
-    def handle_audio_b64(self, message: Message):
-        lang = get_message_lang(message)
-        transcriptions = self.transcribe_b64_audio(message)
-        transcriptions, context = self.transform_utterances([u[0] for u in transcriptions], lang=lang)
-        context = self.metadata_transformers.transform(context)
-        msg: Message = message.forward("recognizer_loop:utterance",
-                                       {"utterances": transcriptions, "lang": lang})
-        msg.context.update(context)
-        self.hm_protocol.agent_protocol.bus.emit(msg)
+    @property
+    def agent_requests(self) -> AgentRequests:
+        """The helper that runs the audio requests that hivemind-core offers, made on first use."""
+        helper = self.__dict__.get("_agent_requests")
+        if helper is None:
+            with _HANDLER_LOCK:
+                helper = self.__dict__.get("_agent_requests")
+                if helper is None:
+                    helper = self.__dict__["_agent_requests"] = AgentRequests(self)
+        return helper
 
-    def handle_transcribe_b64(self, message: Message):
+    def handle_agent_message(self, message: Message, client: HiveMindClientConnection) -> bool:
+        """Take the audio requests of a client, so that hivemind-core does not emit them on the agent bus.
+
+        Args:
+            message: A message of ``client`` that the policies admitted.
+            client: The connection that sent it.
+
+        Returns:
+            bool: True for an audio request, which runs on a thread of this plugin.
+        """
+        return self.agent_requests.take(message, client)
+
+    def handle_audio_b64(self, message: Message,
+                         client: Optional[HiveMindClientConnection] = None):
+        """Give the utterance in base64 audio to the agent.
+
+        Args:
+            message: The request.
+            client: The connection that asked, or None for a request from the agent bus.
+        """
+        offered = client is not None
+        if client is None:
+            client = self.hm_protocol.clients.get(message.context.get("source"))
+        error = self._b64_format_error(message)
+        if error:
+            self._answer(client, message.reply("recognizer_loop:speech.recognition.unknown", error))
+            return
+        answer = {}
+        try:
+            transcriptions = self.transcribe_b64_audio(message, answer)
+            if transcriptions:
+                lang = answer["lang"]
+                utterances, context = self.transform_utterances([u[0] for u in transcriptions], lang=lang)
+                context = self.metadata_transformers.transform(context)
+        except Exception as e:
+            LOG.exception(f"b64 STT failed: {e}")
+            self._answer(client, message.reply("recognizer_loop:speech.recognition.unknown",
+                                               {"error": "stt_failed"}))
+            return
+        if not transcriptions:
+            self._answer(client, message.reply("recognizer_loop:speech.recognition.unknown", {}))
+            return
+        msg: Message = message.forward("recognizer_loop:utterance",
+                                       {"utterances": utterances, "lang": lang})
+        msg.context.update(context)
+        if client is None:
+            self.hm_protocol.agent_protocol.bus.emit(msg)
+            return
+        try:
+            # the access key can be revoked while the request waits
+            if offered and self.is_revoked(client):
+                LOG.warning(f"dropping the speech of {client.peer}: its access key was revoked")
+                return
+            bus = self.hm_protocol.get_bus(client)
+        except Exception as e:  # the agent bus or the client database is down
+            LOG.error(f"can not give the utterance of {client.peer} to the agent: {e}")
+            self._answer(client, message.reply("recognizer_loop:speech.recognition.unknown",
+                                               {"error": "backend_unavailable"}))
+            return
+        bus.emit(msg)
+
+    def handle_transcribe_b64(self, message: Message,
+                              client: Optional[HiveMindClientConnection] = None):
         source = message.context.get("source")
-        client = self.hm_protocol.clients.get(source)
+        if client is None:
+            client = self.hm_protocol.clients.get(source)
         if client is None:
             LOG.error(f"Can not reply to recognizer_loop:b64_transcribe: "
                       f"unknown source client '{source}'")
             return
-        lang = get_message_lang(message)
-        msg: Message = message.reply("recognizer_loop:b64_transcribe.response",
-                                     {"lang": lang})
-        msg.data["transcriptions"] = self.transcribe_b64_audio(message)
+        data = {"lang": self._b64_request_lang(message) or self.plugins.stt.lang, "transcriptions": []}
+        error = self._b64_format_error(message)
+        if error:
+            data.update(error)
+        else:
+            try:
+                data["transcriptions"] = self.transcribe_b64_audio(message, data)
+            except Exception as e:
+                LOG.exception(f"b64 STT failed for {source}: {e}")
+                data["error"] = "stt_failed"
+        msg: Message = message.reply("recognizer_loop:b64_transcribe.response", data)
         if msg.context.get("destination") is None:
             msg.context["destination"] = "skills"  # ensure not treated as a broadcast
-        payload = HiveMessage(HiveMessageType.BUS, msg)
+        self._send(client, HiveMessage(HiveMessageType.BUS, msg))
 
-        client.send(payload)
+    def handle_speak_b64(self, message: Message,
+                         client: Optional[HiveMindClientConnection] = None):
+        if client is None:
+            client = self.hm_protocol.clients[message.context["source"]]
 
-    def handle_speak_b64(self, message: Message):
-        client = self.hm_protocol.clients[message.context["source"]]
-
-        msg: Message = message.reply("speak:b64_audio.response", message.data)
-        msg.data["audio"] = self.get_b64_tts(message)
+        msg: Message = message.reply(b64_speech_answer(message.msg_type), dict(message.data))
+        try:
+            msg.data["audio"] = self.get_b64_tts(message)
+        except Exception as e:
+            LOG.exception(f"TTS failed for {client.peer}: {e}")
+            msg.data["audio"] = None
         if msg.context.get("destination") is None:
             msg.context["destination"] = "audio"  # ensure not treated as a broadcast
-        payload = HiveMessage(HiveMessageType.BUS, msg)
-        client.send(payload)
+        self._send(client, HiveMessage(HiveMessageType.BUS, msg))
+        if (msg.msg_type == SpecMessage.AUDIO_SPEECH and msg.data["audio"]
+                and message.data.get("listen")):  # OVOS-AUDIO-1 §3.4
+            self._send(client, HiveMessage(HiveMessageType.BUS,
+                                           msg.forward(SpecMessage.MIC_LISTEN.value)))
 
-    def handle_speak_synth(self, message: Message):
-        client = self.hm_protocol.clients[message.context["source"]]
+    def handle_speak_synth(self, message: Message,
+                           client: Optional[HiveMindClientConnection] = None):
+        if client is None:
+            client = self.hm_protocol.clients[message.context["source"]]
         lang = get_message_lang(message)
+        utterance = message.data["utterance"]
 
-        message.data["utterance"], context = self.transform_dialogs(message.data["utterance"], lang)
-        wav = self.get_tts(message)
-        with open(wav, "rb") as f:
-            bin_data = f.read()
+        try:
+            transformed, context = self.transform_dialogs(utterance, lang)
+            # a copy: hivemind-core still reads the message that it offered
+            message = Message(message.msg_type, {**message.data, "utterance": transformed},
+                              message.context)
+            wav = self.get_tts(message)
+            with open(wav, "rb") as f:
+                bin_data = f.read()
+        except Exception as e:
+            LOG.exception(f"TTS failed for {client.peer}: {e}")
+            self._send(client, HiveMessage(HiveMessageType.BUS,
+                                           payload=Message("speak:synth.error", {"utterance": utterance})))
+            return
         metadata = {"lang": lang,
                     "file_name": wav.split("/")[-1],
                     "utterance": message.data["utterance"]}
@@ -769,4 +908,4 @@ class AudioBinaryProtocol(BinaryDataHandlerProtocol):
                               payload=bin_data,
                               metadata=metadata,
                               bin_type=HiveMindBinaryPayloadType.TTS_AUDIO)
-        client.send(payload)
+        self._send(client, payload)

@@ -5,7 +5,11 @@ leads to can arrive; ``on_transcribed`` starts the early run once the words are 
 """
 from unittest.mock import MagicMock
 
+import pytest
+from ovos_utils.fakebus import FakeBus
+
 from hivemind_audio_binary_protocol.early import EarlyTurns
+from hivemind_audio_binary_protocol.protocol import AudioBinaryProtocol, PluginOptions
 from tests.test_stt_off_transport import PCM, HeldSTT, bus_replies, make_client, make_protocol
 
 
@@ -57,3 +61,31 @@ def test_a_handle_request_and_a_protocol_without_early_do_not_touch_it():
     proto._early = None
     proto.handle_stt_transcribe_request(PCM, 16000, 2, "fr-fr", make_client())  # no early: plain transcription
     proto._stt_worker().join()
+
+
+def test_an_answer_with_no_word_starts_no_early_run():
+    stt = HeldSTT()
+    stt.transcribe = lambda audio, lang=None: [(" \"' ", 1.0)]
+    proto, _ = protocol_with_early(stt)
+    board = make_client()
+    try:
+        proto._early.start = MagicMock()
+        proto.handle_stt_transcribe_request(PCM, 16000, 2, "fr-fr", board)
+        proto._stt_worker().join()
+        (reply,) = bus_replies(board, "recognizer_loop:transcribe.response")
+        assert reply.data["transcriptions"] == [] and not proto._early.start.called
+    finally:
+        proto._early.shutdown()
+
+
+@pytest.mark.parametrize("config, on", [({}, True), ({"early_skill": False}, False)])
+def test_the_environment_switches_it_on_only_when_the_key_is_absent(monkeypatch, config, on):
+    monkeypatch.setenv("HIVEMIND_AUDIO_EARLY_SKILL", "1")
+    monkeypatch.delenv("HIVEMIND_AUDIO_STT_INCREMENTAL", raising=False)
+    plugins = PluginOptions(wakeword="d", tts=MagicMock(), stt=HeldSTT(), vad=MagicMock())
+    proto = AudioBinaryProtocol(agent_protocol=MagicMock(bus=FakeBus()), plugins=plugins,
+                                config={"hotwords": {"d": {"module": "stub"}}, **config})
+    try:
+        assert (proto._early is not None) is on
+    finally:
+        proto.stop_early()

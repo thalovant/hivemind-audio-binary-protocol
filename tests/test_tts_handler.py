@@ -1,13 +1,14 @@
 """``TTSHandler`` used on its own, with a small host, and through the protocol's delegates."""
+import os
+import subprocess
+import sys
 import threading
+import time
+from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Dict, Tuple
-from unittest.mock import MagicMock
 
-from ovos_bus_client.message import Message
 
-from hivemind_audio_binary_protocol.protocol import AudioBinaryProtocol
-from hivemind_audio_binary_protocol.tts_handler import MAX_PENDING_PREFETCH, TTSHandler
+from hivemind_audio_binary_protocol.tts_handler import TTSHandler
 from tests.test_tts_prefetch_small import (CountingTTS, Client, OTHER, PEER, SENTENCE, cache_dir,  # noqa: F401
                                            make_protocol, speak, synth, wait_for)
 
@@ -19,9 +20,7 @@ class Host:
         self.plugins = SimpleNamespace(tts=tts)
         self.hm_protocol = SimpleNamespace(clients={PEER: client})
         self.transformed: list = []
-
-    def transform_dialogs(self, utterance: str, lang: str) -> Tuple[str, Dict[str, Any]]:
-        return utterance, {}
+        self.dialog_transformers = SimpleNamespace(plugins=[])
 
     def transform_tts_audio(self, wav: str) -> str:
         self.transformed.append(wav)
@@ -77,7 +76,9 @@ def test_queued_prefetch_is_cancelled_and_done_by_the_asker(cache_dir: str) -> N
     answered = []
     asker = threading.Thread(target=lambda: answered.append(handler.get_tts(synth(OTHER))))
     asker.start()
-    wait_for(lambda: len(tts.calls) == 2)  # the asker ran it itself, not after the first
+    wait_for(lambda: len(handler.synths) == 1)  # the queued prefetch is cancelled
+    time.sleep(0.1)
+    assert tts.calls == [SENTENCE]  # the asker waits for the engine
     tts.gate.set()
     asker.join(10)
     assert answered and tts.calls == [SENTENCE, OTHER]
@@ -102,13 +103,25 @@ def test_protocol_delegates_to_its_handler(cache_dir: str) -> None:  # noqa: F81
     assert tts.calls == [SENTENCE]
 
 
-def test_prefetches_waiting_behind_a_slow_synthesis_are_bounded(cache_dir: str) -> None:  # noqa: F811
-    tts = CountingTTS(cache_dir)
-    tts.gate.clear()
-    handler = TTSHandler(Host(tts, Client()))
-    for i in range(MAX_PENDING_PREFETCH + 4):
-        handler.prefetch(speak(f"{SENTENCE} {i}"))
-    wait_for(lambda: len(tts.calls) == 1)
-    assert len(handler.synths) == MAX_PENDING_PREFETCH
-    tts.gate.set()
-    wait_for(lambda: not handler.synths)
+def test_a_hung_and_a_queued_prefetch_do_not_hold_the_process_at_exit(tmp_path) -> None:
+    script = f"""
+import sys, time
+from unittest.mock import MagicMock
+from hivemind_audio_binary_protocol.tts_handler import TTSHandler
+
+class Ctxt:
+    tts_id = "hung"
+
+host = MagicMock()
+host.hm_protocol.clients = {{"peer": object()}}
+host.plugins.tts.enable_cache = False
+host.plugins.tts.synth = lambda *a: time.sleep(600)
+handler = TTSHandler(host)
+handler.synth_ahead("hangs", Ctxt(), ["peer"])
+handler.synth_ahead("queued", Ctxt(), ["peer"])
+time.sleep(0.5)
+print("leaving", flush=True)
+"""
+    done = subprocess.run([sys.executable, "-c", script], cwd=Path(__file__).parents[1], env=os.environ,
+                          capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0 and "leaving" in done.stdout, done.stderr

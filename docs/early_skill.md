@@ -1,4 +1,11 @@
 # Early skill: start a read-only answer when the words exist
+<!-- agent-hint
+covers: what early_skill does, its limits, which intents to list, its keys, measurements
+source: hivemind_audio_binary_protocol/early.py, hivemind_audio_binary_protocol/protocol.py
+generated: no
+verify: python3 docs/check_examples.py
+see: configuration.md
+-->
 
 **Off by default, and it starts nothing until an operator lists the intents.** Read the caveats before turning it on.
 
@@ -20,7 +27,7 @@ A Thalovant Mini asks for its words (`stt:transcribe`), waits for 600 ms of quie
 finished, and only then sends the question (`recognizer_loop:utterance`). The hub's intent match, the skill and the
 reply's TTS start after that round trip. With `early_skill` on, the hub starts them when the words exist:
 
-1. `_transcribe_and_reply` sends the words to the satellite as before, then calls `EarlyTurns.start` (a few hundred
+1. `_transcribe_and_reply` sends the words to the satellite as before, then `on_transcribed` calls `EarlyTurns.start` (a few hundred
    microseconds on the STT thread; the rest runs on `early-skill` threads).
 2. `EarlyTurns._probe` asks ovos-core `intent.service.intent.get`, which never runs a handler, with the session
    the real question will have (`_install_client_session`) and a context copied from the satellite's previous
@@ -28,7 +35,7 @@ reply's TTS start after that round trip. With `early_skill` on, the hub starts t
 3. If the probed intent is on `early_skill_allow`, the hub injects the question itself (`_early_message`) under a
    request id of its own (`early-...`). Everything ovos-core sends back for that id is **held**:
    `HiveMindClientConnection.send` is wrapped (`_tapped_send`, `EarlyTurns.intercept`) and keeps those messages.
-4. Anything that listens on the agent bus (a TTS prefetch such as the Thalovant fork's `handle_speak_prefetch`) sees
+4. Anything that listens on the agent bus (the TTS prefetch, [`tts_prefetch`](configuration.md#tts-prefetch)) sees
    the reply at once, since the hold sits between the bus and the connection, so a sentence can be synthesised while
    the satellite's question is still on its way. Without a prefetch, the saving is the intent match and the skill.
 5. When the satellite's own question arrives (`EarlyTurns._inject_wrapper`, in front of
@@ -68,7 +75,7 @@ Nothing here logs or stores the words: logs carry run ids, counts and reasons.
 
 In the plugin's config block ([Configuration](configuration.md)), or the environment:
 
-| Key | Environment | Default | Meaning |
+| Early skill key | Environment | Default | Meaning |
 | --- | --- | --- | --- |
 | `early_skill` | `HIVEMIND_AUDIO_EARLY_SKILL` | off | Switch the feature on. |
 | `early_skill_allow` | `HIVEMIND_AUDIO_EARLY_SKILL_ALLOW` | none | List (or comma string) of `fnmatch` patterns on an intent's `skill_id` or `skill_id:intent_name`. **Nothing is started that is not matched.** |
@@ -130,3 +137,7 @@ time the question arrives. Not measured on a hub or a board.
 - The hold wraps `HiveMindClientConnection.send` for the whole process and the injection on one `hm_protocol`
   instance, as `stt_incremental` wraps `HiveMindClientConnection.decode`. Both are restored by
   `AudioBinaryProtocol.stop_early`.
+
+---
+
+[Home](index.md)

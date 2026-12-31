@@ -114,6 +114,8 @@ class Board:
 class StubSTT:
     """Says "heard <seconds>" for the audio it is given; holds, fails or counts on request."""
 
+    lang = "sl-SI"  # the plugin's own language, for a request that names none
+
     def __init__(self):
         self.calls: list = []  # audio lengths in bytes
         self.gate = threading.Event()
@@ -148,6 +150,8 @@ def no_environment_overrides(monkeypatch):
 def small_noise_chunks(monkeypatch):
     """The Mini's uploads travel in 3200-byte Noise chunks (thalovant 1.2.12a1+thalovant.1)."""
     monkeypatch.setattr(noise, "CHUNK_SIZE", CHUNK_BYTES)
+    # recent hivemind-bus-client releases start a message with a chunk of this size; earlier ones do not have it
+    monkeypatch.setattr(noise, "FIRST_CHUNK_SIZE", CHUNK_BYTES, raising=False)
 
 
 def make_proto(stt: StubSTT, config: dict = None, tts=None) -> AudioBinaryProtocol:
@@ -802,19 +806,66 @@ def test_after_an_empty_speculation_the_upload_is_transcribed_whole_only_once(st
         proto.stop_incremental()
 
 
-def test_a_question_that_was_queued_is_not_injected_after_its_client_disconnected(stt):
-    stt.gate.clear()
+def test_a_handle_request_has_its_utterance_on_the_bus_when_the_transport_goes_on(stt):
+    """The speculation does not weaken the order rule: the transport waits for the utterance, however it was made."""
+    stt.slow_calls = {1: 0.3}  # the speculation still runs when the upload ends
     proto = make_proto(stt)
     try:
         board = Board()
-        board.upload(proto, question(), bin_type=HiveMindBinaryPayloadType.STT_AUDIO_HANDLE)
-        board.conn.disconnected = True  # hivemind-core sets this before it calls the disconnect callback
-        stt.gate.set()
-        settle(proto)
-        proto.hm_protocol.handle_inject_agent_msg.assert_not_called()
-        assert not board.sent, "a closed connection got an answer"
+        pcm = question()
+        board.upload(proto, pcm, bin_type=HiveMindBinaryPayloadType.STT_AUDIO_HANDLE)
+        # no settle(): this thread is the transport, and it would read the peer's next message now
+        proto.hm_protocol.handle_inject_agent_msg.assert_called_once()
+        assert proto._incremental.stats["hits"] == 1 and stt.calls[0] < len(pcm)
     finally:
-        stt.gate.set()
+        proto.stop_incremental()
+
+
+@pytest.mark.parametrize("failing", [set(), {1}, {1, 2}])
+def test_an_upload_that_names_no_language_is_answered_with_the_one_of_the_stt_plugin(stt, failing):
+    """From the speculation, from the whole transcription after it failed, and in the failure answer."""
+    stt.fail_calls = failing
+    proto = make_proto(stt)
+    try:
+        board = Board()
+        board.upload(proto, question(), metadata={"sample_rate": 16000, "sample_width": 2})
+        settle(proto)
+        (reply,) = board.replies()
+        assert proto._incremental.stats["speculations"] == 1
+        assert reply.data["lang"] == stt.lang
+        assert reply.data.get("error") == ("stt_failed" if len(failing) == 2 else None)
+    finally:
+        proto.stop_incremental()
+
+
+def test_a_speculation_of_quote_marks_only_holds_no_word_and_is_not_used(stt):
+    real = stt.transcribe
+    pcm = question()
+    stt.transcribe = lambda audio, lang=None: (real(audio, lang) if len(audio.frame_data) == len(pcm)
+                                               else [(" \"' ", 1.0)])
+    proto = make_proto(stt)
+    try:
+        board = Board()
+        board.upload(proto, pcm)
+        settle(proto)
+        (reply,) = board.replies()
+        assert reply.data["transcriptions"][0][0] == f"heard {len(pcm)}"
+        assert proto._incremental.stats["empty"] == 1 and proto._incremental.stats["hits"] == 0
+    finally:
+        proto.stop_incremental()
+
+
+@pytest.mark.parametrize("config, on", [({}, True), ({"stt_incremental": False}, False)])
+def test_the_environment_switches_it_on_only_when_the_key_is_absent(monkeypatch, stt, config, on):
+    monkeypatch.setenv("HIVEMIND_AUDIO_STT_INCREMENTAL", "1")
+    agent = MagicMock()
+    agent.bus = __import__("ovos_utils.fakebus", fromlist=["FakeBus"]).FakeBus()
+    proto = AudioBinaryProtocol(agent_protocol=agent,
+                                plugins=PluginOptions(wakeword="d", tts=MagicMock(), stt=stt, vad=MagicMock()),
+                                config={"hotwords": {"d": {"module": "stub"}}, **config})
+    try:
+        assert (proto._incremental is not None) is on
+    finally:
         proto.stop_incremental()
 
 
