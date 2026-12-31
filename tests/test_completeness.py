@@ -224,6 +224,22 @@ def test_the_flag_follows_the_language_list_and_the_confidence() -> None:
     assert data["complete"] is True
 
 
+def test_a_request_that_names_no_language_is_judged_in_the_language_of_the_stt_plugin() -> None:
+    stt = SayingSTT("What is the weather in")
+    stt.lang = "en-US"
+    handler = ASRHandler(Host(stt, {"release_on_complete": True}))
+    client = make_client()
+    handler.handle_transcribe_request(PCM, 16000, 2, None, client)
+    handler.worker.join()
+    reply, = bus_replies(client, "recognizer_loop:transcribe.response")
+    assert reply.data["lang"] == "en-US" and reply.data["complete"] is False
+
+
+def test_an_answer_with_no_word_carries_no_flag() -> None:
+    _, data = answer(" \"' ", {"release_on_complete": True})
+    assert data["transcriptions"] == [] and "complete" not in data
+
+
 def test_a_malformed_release_setting_is_ignored_while_the_feature_is_off_and_refused_when_it_is_on() -> None:
     bad = {"release_min_words": "many", "release_min_confidence": "high", "release_langs": 7}
     assert ReleasePolicy.from_config(bad, env={}) == ReleasePolicy(enabled=False)

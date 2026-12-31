@@ -20,6 +20,7 @@ import array
 import bisect
 import json
 import operator
+import os
 import sys
 import threading
 import time
@@ -82,6 +83,11 @@ STREAM_TTL = 120.0
 MAX_STREAM_BYTES = 5 * 60 * SAMPLE_RATE * SAMPLE_WIDTH
 #: Streams followed at once; a hub with more clients than this talking at the same moment follows none beyond.
 MAX_STREAMS = 256
+
+
+def enabled_by_environment() -> bool:
+    """True when ``HIVEMIND_AUDIO_STT_INCREMENTAL`` switches the feature on, for a config without the key."""
+    return os.environ.get("HIVEMIND_AUDIO_STT_INCREMENTAL", "").lower() in ("1", "true", "yes", "on")
 
 
 class _NeedMore(Exception):

@@ -1,4 +1,11 @@
 # Release on complete: tell a satellite its question is finished
+<!-- agent-hint
+covers: what release_on_complete does, its rule, its keys, its measured limits
+source: hivemind_audio_binary_protocol/completeness.py, hivemind_audio_binary_protocol/asr_handler.py
+generated: no
+verify: python3 docs/check_examples.py
+see: configuration.md
+-->
 
 **Off by default, and it changes nothing until an operator switches it on and a satellite is built to read it.** Read
 the caveats first.
@@ -26,7 +33,7 @@ the caveats first.
 `ASRHandler._transcribe_and_reply` (`hivemind_audio_binary_protocol/asr_handler.py`) sends the words as before. With
 `release_on_complete` on, the `recognizer_loop:transcribe.response` data also carries `"complete": true` or `false`:
 
-```json
+```jsonc
 {"transcriptions": [["What time is it?", 1.0]], "lang": "en-US", "complete": true}
 ```
 
@@ -59,7 +66,7 @@ never released early for it.
 
 In the plugin's config block, or the environment ([Configuration](configuration.md)):
 
-| Key | Environment | Default | Meaning |
+| Release key | Environment | Default | Meaning |
 | --- | --- | --- | --- |
 | `release_on_complete` | `HIVEMIND_AUDIO_RELEASE_ON_COMPLETE` | off | Add `complete` to the transcription answer. |
 | `release_langs` | `HIVEMIND_AUDIO_RELEASE_LANGS` | empty: `MEASURED_LANGS` (en fr de es it pt nl pl ru cs uk) | List or comma string of language codes to flag; `*` for every language with a rule. |
@@ -80,9 +87,7 @@ speed and pitch together, standing for other speakers), given 250 ms of room noi
 followed by 200 ms of quiet (the Mini's early close) and transcribed by parakeet through `onnx-asr` (int8, CPU), which is
 what the hub's STT serves. The full sentence is transcribed the same way. A rule "releases" a pause when it says
 complete for the cut's text, unless that text is the whole sentence's own text. Intervals are 95 %, bootstrapped over
-sentences (the pauses of one sentence are not independent). The scripts and raw lines
-(`prefixes.py`, `analyse.py`, `tables.py`, `clean.jsonl`) are in `~/.cache/agent-tmp/release-exp/` on the laptop that
-made them; the cut audio is not kept.
+sentences (the pauses of one sentence are not independent). The scripts and raw lines are not in this repository, and the cut audio is not kept.
 
 ### The rule against the others (11 languages parakeet reads well: en fr de es it pt nl pl ru cs uk; clean; 440 sentences)
 
@@ -185,3 +190,6 @@ releases as often there as elsewhere because it works on the text, right or wron
 - Whether the skills tolerate a second run (what a released-then-continued turn costs); an intent gate
   (an intent gate on `early_skill`'s read-only list, a follow-up) makes it harmless for read-only intents.
 
+---
+
+[Home](index.md)
