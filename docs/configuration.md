@@ -52,7 +52,7 @@ in a sub-block with the name of the plugin.
 | `tts_transformers` | `[]` | The names of the TTS transformer plugins. |
 | `tts_prefetch` | `false` | Synthesizes a reply sentence before the client asks for its audio. |
 | `stt_incremental` | `false` | Starts the transcription of a recording before its upload ends. See [Incremental STT](#incremental-stt). |
-| `release_on_complete` | `false` | Adds `complete` to the answer of `STT_AUDIO_TRANSCRIBE`: the words read as a finished request. See [Release on complete](release.md). |
+| `release_on_complete` | `false` | Adds `complete` to the answer of `STT_AUDIO_TRANSCRIBE`: `true` when the words read as a finished request, else `false`. See [Release on complete](release.md). |
 
 All clients use the same wake word. The wake word must have an entry in `hotwords`. When it has none, the plugin raises
 `ValueError` at startup.

@@ -58,7 +58,7 @@ Put this block in `~/.config/hivemind-core/server.json`, then restart `hivemind-
 | `tts_transformers` | `[]` | Plugins that change the synthesized audio. |
 | `tts_prefetch` | `false` | Starts the synthesis of a reply before the satellite asks for it. |
 | `stt_incremental` | `false` | Starts the transcription of a recording before its upload ends. |
-| `release_on_complete` | `false` | Adds `complete` to the answer of `STT_AUDIO_TRANSCRIBE`: the words read as a finished request. |
+| `release_on_complete` | `false` | Adds `complete` to the answer of `STT_AUDIO_TRANSCRIBE`: `true` when the words read as a finished request, else `false`. |
 
 A block with content must have `stt`, `tts` and `vad`. When the block is absent or empty, the plugin reads all its
 plugins from `mycroft.conf`. [Configuration](docs/configuration.md) gives the details.
