@@ -1,204 +1,191 @@
-# Audio Flow
+# Audio flow
+<!-- agent-hint
+covers: each audio request, its answer and failure answer, the microphone stream, threads, order, incremental STT and STT language
+source: hivemind_audio_binary_protocol/protocol.py, hivemind_audio_binary_protocol/asr_handler.py, hivemind_audio_binary_protocol/incremental.py, hivemind_audio_binary_protocol/agent_requests.py, hivemind_audio_binary_protocol/tts_handler.py
+generated: no
+verify: python3 docs/check_examples.py
+see: operations.md
+-->
 
-## Overview
+This page says what a client can send, what it gets back, and which thread does the work.
 
-The plugin implements `BinaryDataHandlerProtocol` from `hivemind-plugin-manager`.
-When a satellite sends a binary frame, `hivemind-core` dispatches it here based on
-the `HiveMindBinaryPayloadType` tag in the frame.
+## Requests
 
-Three inbound binary types are handled:
+A client sends audio in binary payloads or in ordinary bus messages.
 
-| Type | Handler | Description |
-|---|---|---|
-| Microphone audio chunks | `handle_microphone_input()` | Continuous raw PCM; feeds a per-client `SimpleListener`. |
-| STT transcription request | `handle_stt_transcribe_request()` | One-shot; returns `recognizer_loop:transcribe.response`. |
-| STT handle request | `handle_stt_handle_request()` | One-shot; injects `recognizer_loop:utterance` into the bus. |
+| Binary payload type | Handler | Use |
+| :--- | :--- | :--- |
+| `RAW_AUDIO` | `handle_microphone_input` | A continuous microphone stream. The server detects the wake word. |
+| `STT_AUDIO_TRANSCRIBE` | `handle_stt_transcribe_request` | One recording. The client gets the text. |
+| `STT_AUDIO_HANDLE` | `handle_stt_handle_request` | One recording. The agent gets the utterance. |
 
-Two outbound flows are triggered by OVOS bus events:
+The metadata of a payload gives `sample_rate`, `sample_width` and `lang`. The first two default to 16000 and 2.
 
-| Bus event | Handler | Description |
-|---|---|---|
-| `speak:synth` | `handle_speak_synth()` | Synthesise TTS; send binary WAV to client. |
-| `speak:b64_audio` | `handle_speak_b64()` | Synthesise TTS; send Base64-encoded audio as a BUS message. |
+| Message | Data | Use |
+| :--- | :--- | :--- |
+| `recognizer_loop:b64_audio` | `audio`, `sample_rate`, `sample_width`, `lang` | The agent gets the utterance. |
+| `recognizer_loop:b64_transcribe` | `audio`, `sample_rate`, `sample_width`, `lang` | The client gets the text. |
+| `speak:synth` | `utterance`, `lang` | The client gets the speech in a binary payload. |
+| `speak:b64_audio` | `utterance`, `lang` | The client gets the speech in Base64. |
+| `ovos.utterance.speak.b64` | `utterance`, `lang`, `listen` | The specification name of `speak:b64_audio`. |
 
-## Microphone stream (full pipeline mode)
+`audio` is Base64 PCM. `audio`, or `utterance` for a speech request, is necessary. The other fields are optional.
 
-This is the mode used by `hivemind-mic-satellite`: the satellite streams raw
-microphone chunks over an encrypted binary HiveMessage. The hub runs the full
-WakeWord → VAD → STT pipeline.
+## Answers
 
-```
-satellite mic → binary frames → hub
-                                  │
-                                  └─ FakeMicrophone.queue
-                                        │
-                                        └─ SimpleListener (WakeWord + VAD + STT)
-                                              │
-                                              ├─ recognizer_loop:wakeword
-                                              ├─ recognizer_loop:record_begin
-                                              ├─ recognizer_loop:record_end
-                                              └─ recognizer_loop:utterance
-                                                        │
-                                                        └─ forwarded back to satellite
-                                                           + injected into agent bus
-```
+| Request | Answer |
+| :--- | :--- |
+| `RAW_AUDIO` | The listener events. `recognizer_loop:utterance` also goes to the agent. See [Microphone stream](#microphone-stream). |
+| `STT_AUDIO_TRANSCRIBE` | `recognizer_loop:transcribe.response` with `transcriptions` and `lang` |
+| `STT_AUDIO_HANDLE` | `recognizer_loop:utterance` goes to the agent |
+| `recognizer_loop:b64_audio` | `recognizer_loop:utterance` goes to the agent |
+| `recognizer_loop:b64_transcribe` | `recognizer_loop:b64_transcribe.response` with `transcriptions` and `lang` |
+| `speak:synth` | A `TTS_AUDIO` payload with `lang`, `file_name` and `utterance` in its metadata |
+| `speak:b64_audio` | `speak:b64_audio.response` with the data of the request and `audio` |
+| `ovos.utterance.speak.b64` | `ovos.audio.speech`. With `"listen": true`, `ovos.mic.listen` follows. |
 
-### Per-client listeners
+A dialog transformer can add keys to the metadata of a `TTS_AUDIO` payload.
 
-Each connected satellite that sends microphone audio gets its own `SimpleListener`
-instance (`AudioBinaryProtocol.listeners[client.peer]`). The listener is created on
-the first audio frame and torn down when the client disconnects (via the
-`ClientCallbacks.on_disconnect` hook).
+## Failure answers
 
-Each listener has its own `FakeMicrophone` — a thread-safe queue that receives raw
-PCM bytes from `handle_microphone_input()` and feeds them into the pipeline.
+Each request gets an answer when there is no result. A transcription with no word does not go to the agent.
 
-Shared plugin instances (`stt`, `tts`, `vad`) are reused across all per-client
-listeners to avoid loading the same model once per satellite.
+| Request | The plugin failed | No words |
+| :--- | :--- | :--- |
+| `STT_AUDIO_TRANSCRIBE` | `recognizer_loop:transcribe.response`, empty `transcriptions`, `"error": "stt_failed"` | The same with no `error` |
+| `STT_AUDIO_HANDLE`, `RAW_AUDIO`, `recognizer_loop:b64_audio` | `recognizer_loop:speech.recognition.unknown`, `"error": "stt_failed"` | The same type with no data |
+| `recognizer_loop:b64_transcribe` | `recognizer_loop:b64_transcribe.response`, empty `transcriptions`, `"error": "stt_failed"` | The same with no `error` |
+| `speak:synth` | `speak:synth.error` with `utterance` | |
+| `speak:b64_audio` | `speak:b64_audio.response`, `"audio": null` | |
+| `ovos.utterance.speak.b64` | `ovos.audio.speech`, `"audio": null` | |
 
-### FakeMicrophone
+A TTS engine that writes an empty file is a failure.
 
-`FakeMicrophone` implements the `ovos_plugin_manager.templates.microphone.Microphone`
-ABC. It exposes a `queue: Queue[Optional[bytes]]` — callers put raw PCM chunks in,
-`SimpleListener` reads them via `read_chunk()`.
+The plugin accepts 16000 Hz with a sample width of 2 bytes. For another format, the answer carries
+`"error": "unsupported_audio_format"`, `"sample_rate": 16000` and `"sample_width": 2`. These fields come in
+`recognizer_loop:speech.recognition.unknown`, also for `STT_AUDIO_TRANSCRIBE`. For `recognizer_loop:b64_transcribe`,
+they come in its `.response`. A refused microphone stream gets one answer, not one for each chunk. A chunk with a
+correct format resets this.
 
-Default audio format expected:
-- Sample rate: 16 000 Hz
-- Sample width: 2 bytes (16-bit PCM)
-- Channels: 1 (mono)
+`recognizer_loop:b64_audio` gets `"error": "backend_unavailable"` when the plugin cannot reach the client database or
+the agent bus of the client.
 
-If the satellite sends a different format (different sample rate or width), the frame is
-dropped and the client gets a `recognizer_loop:speech.recognition.unknown` BUS message
-with `{"error": "unsupported_audio_format", "sample_rate": 16000, "sample_width": 2}`.
-For a continuous microphone stream the refusal is sent once per peer, not once per chunk,
-and the peer is cleared again as soon as it sends a supported frame. Sample rate
-conversion is not implemented, so configure the satellite to match the hub's format.
+## Microphone stream
 
-## STT transcription request (one-shot mode)
+The first chunk of a client starts a listener for that client
+([ovos-simple-listener](https://github.com/OpenVoiceOS/ovos-simple-listener)). The listener stops when the client
+disconnects.
 
-The satellite sends a single binary frame tagged as an STT request with a language
-code. The hub:
-
-1. Constructs an `AudioData` object from the raw bytes.
-2. Runs `stt.transcribe(audio, lang)`.
-3. Sends `recognizer_loop:transcribe.response` back to the same client with the
-   transcription list and language.
-
-This mode does **not** trigger the WakeWord pipeline and does **not** inject an
-utterance into the bus. Use it when the satellite only needs a transcription without
-triggering skills.
-
-### STT thread
-
-`hivemind-core` calls the binary handlers on its transport thread, the one
-that reads and writes every connection of the hub. Both one-shot handlers only
-check the stated format there; the transcription itself runs on the plugin's
-STT thread (`SerialWorker` of `ASRHandler` in `asr_handler.py`, started by
-`_stt_worker()` on first use). The
-transport goes on serving the other connections while the STT runs: their
-messages are read and the audio sent to them is written.
-
-One thread runs the transcriptions one at a time, in the order the frames
-arrived, as the transport thread did, so a client gets its replies in the
-order it sent its audio. When `STT_MAX_PENDING` (8) requests already wait, the
-transport thread blocks on the next one until the STT thread takes one, so a
-peer can not queue unbounded audio. An STT failure is answered rather than
-raised (raising made `hivemind-core` close the connection with 1011): a
-transcription request gets `recognizer_loop:transcribe.response` with
-`"transcriptions": []` and `"error": "stt_failed"`, a handle request gets
-`recognizer_loop:speech.recognition.unknown` with `"error": "stt_failed"`.
-
-### Incremental STT (`stt_incremental`)
-
-A satellite that sends its question as one binary message (`STT_AUDIO_TRANSCRIBE` or `STT_AUDIO_HANDLE`) sends it in
-Noise chunks while the person is still finishing the sentence (a Thalovant Mini: 3200 bytes, 100 ms of audio, per
-chunk, ending with 300 ms of quiet). `NoiseTransport.decrypt_frame` in hivemind-bus-client buffers the chunks and
-hands hivemind-core the message only when the last one is in, so the recogniser used to start after the upload.
-
-With `stt_incremental` on (off by default), `hivemind_audio_binary_protocol/incremental.py` follows the chunks:
-
-1. `install_tap()` wraps `HiveMindClientConnection.decode`. After each chunk that only advanced a reassembly it
-   hands the buffer to `IncrementalSTT.on_partial()` on the transport thread (a header parse on the first chunk, then
-   0.13 ms of arithmetic per 100 ms of audio). A failure in the tap is logged once and that connection is
-   transcribed whole.
-2. `parse_stream_header()` reads the WIRE-1 frame header from the first chunk: only STT payload types at 16 kHz
-   16-bit are followed. `QuietTracker` follows the level of the audio; once speech has been heard and the stream
-   has been quiet for `stt_incremental_quiet_ms`, `IncrementalSTT` starts a speculative transcription of the audio
-   received so far. It runs on a pool of its own (`stt-spec` threads), never on the STT thread and never in the
-   prefetch pool.
-3. When the upload ends, `ASRHandler` (behind `handle_stt_*_request`) asks `IncrementalSTT.take()` whether the latest speculation stands
-   for it: its audio must be the exact beginning of the upload and only quiet may follow (at most
-   `stt_incremental_max_tail_ms`). If so, the STT thread waits for that transcription and answers with it. If not
-   (the person spoke again, the speculation failed, the stream was not followed) the whole upload is transcribed
-   exactly as before.
-
-A hit answers the satellite with the same message, in the same order, as the one-shot path. A question with a
-long pause inside it can start up to `stt_incremental_max_speculations` speculations; the ones not used are paid
-for and thrown away. Audio transformers in the config switch the feature off (they may change the audio or pick
-the language from all of it). `IncrementalSTT.stats` counts how uploads ended (`hits`, `speech_again`,
-`not_followed`, `failed`, `empty`, `language_off`, `backed_off`, `refused`); nothing said is logged, and the counters are
-written to the log every 50 uploads.
-
-Which questions are followed and when the feature steps aside:
-
-- `stt_incremental_langs` (environment `HIVEMIND_AUDIO_STT_INCREMENTAL_LANGS`, a list or a comma separated string)
-  names the languages whose uploads are followed, by primary subtag (`fr` stands for `fr-FR` and `fr_CA`). An
-  upload whose metadata names another language, or none, is transcribed whole. The default is the list in
-  `incremental.PROVEN_LANGS`; `*` follows every language.
-- A speculation that returns no text is not used: the upload is transcribed whole (`empty`).
-- The end of the upload waits at most `stt_incremental_wait_ms` for its speculation; after that the upload is
-  transcribed whole and the speculation's answer is ignored (`failed`).
-- A speculation that fails or takes longer than `stt_incremental_slow_ms` switches speculations off for
-  `stt_incremental_cooldown_s` (`backed_off` counts the uploads that were not followed in that time), and
-  `stt_incremental_max_pending` bounds the speculations in flight across the hub.
-- Requests per upload: at most `stt_incremental_max_speculations` speculative requests plus one whole-upload request
-  when no speculation can be used, which is three with the defaults. `stt_incremental_max_pending` and the
-  cool-down count speculative requests only; the whole-upload fallback is always made.
-- Before each speculation an upload is put to the hub's binary admission (`policy_chain.review_binary` on the
-  audio so far); a refusal ends the following of that upload (`refused`), so the recogniser never hears audio the hub
-  would refuse. A hub without that chain follows nothing. Only connections of the hub this protocol serves are
-  followed, although the tap sees every connection in the process. An upload longer than five minutes is not followed.
-
-## STT handle request (one-shot + bus injection)
-
-Like transcription, but after STT the plugin:
-
-1. Runs the transcription through utterance transformers.
-2. Runs the result through metadata transformers.
-3. Injects `recognizer_loop:utterance` into the agent bus via
-   `hm_protocol.handle_inject_agent_msg()`.
-
-OVOS skills and the intent pipeline handle the utterance from there.
-
-## TTS flow
-
-When OVOS emits `speak:synth` or `speak:b64_audio`, the plugin intercepts the
-message, synthesises audio via `OVOSTTSFactory`, and sends the result back to
-the client that originated the conversation:
-
-```
-OVOS skill → speak:synth → dialog transformers → TTS synth
-                                                        │
-                                                        └─ binary WAV → client
+```mermaid
+sequenceDiagram
+    participant S as satellite
+    participant P as plugin
+    participant A as agent
+    S->>P: RAW_AUDIO chunks
+    Note over P: wake word
+    P->>S: mycroft.audio.play_sound
+    P->>S: recognizer_loop:wakeword
+    P->>S: recognizer_loop:record_begin
+    Note over P: VAD finds the end of the command, then STT
+    P->>S: recognizer_loop:utterance
+    P->>A: recognizer_loop:utterance
+    P->>S: recognizer_loop:record_end
 ```
 
-`speak:synth` returns a binary `HiveMindBinaryPayloadType.TTS_AUDIO` frame
-with metadata: `{"lang": ..., "file_name": ..., "utterance": ...}`.
+The server sends each listener event to the client. The utterance also goes to hivemind-core as a message of that
+client, so the permissions of the client apply.
 
-`speak:b64_audio` returns a BUS message with `{"audio": "<base64>", ...}`.
+With the default values of `SimpleListener`, a command ends after 1.5 seconds of silence, when 1 second or more has
+passed. It ends after 8 seconds at the latest.
 
-## Base64 STT (b64 audio)
+The chunks of a client wait in a queue of 200 chunks. When the queue is full, the plugin drops the oldest chunk.
 
-A client can also send `recognizer_loop:b64_audio` as a regular BUS message
-(not a binary frame). The plugin handles this via `handle_audio_b64()`:
+## STT requests and threads
 
-1. Decodes the Base64 audio.
-2. Transcribes via STT.
-3. Runs utterance transformers.
-4. Emits `recognizer_loop:utterance` on the agent bus.
+hivemind-core calls the binary handlers on the thread that serves every connection. One thread of the plugin transcribes
+the `STT_AUDIO_TRANSCRIBE` and `STT_AUDIO_HANDLE` requests, one at a time, in the order they came.
 
-This path is used by clients that cannot send binary frames (e.g. HTTP transport
-clients or the Web UI).
+- For `STT_AUDIO_TRANSCRIBE`, the connection thread does not wait. Other messages continue while the STT runs.
+- For `STT_AUDIO_HANDLE`, the connection thread waits until the utterance is on the agent bus. A message that the client
+  sends after its audio cannot arrive before the speech. Other connections wait too.
+- When 8 requests wait, the connection thread waits for a free place.
+
+A refused format gets its answer at once. That answer can arrive before the answers to earlier requests.
+
+## Incremental STT
+
+A satellite can start the upload of a recording while the person still speaks. The upload arrives in parts, and
+hivemind-core gives the recording to the plugin after the last part. With
+[`stt_incremental`](configuration.md#incremental-stt), the plugin reads the parts as they arrive. A satellite that
+uploads only after the end of the recording gets no benefit.
+
+1. It follows the level of the audio. It does this only for 16 kHz 16-bit audio in a language of
+   `stt_incremental_langs`, on a connection that uses Noise transport.
+2. When speech was heard and then `stt_incremental_quiet_ms` of quiet, it starts an early transcription of the audio
+   so far. Before each one, the binary policies of hivemind-core examine that audio. When they refuse it, the plugin
+   does not follow the upload any more.
+3. When the upload ends, the early transcription is the answer if its audio is the exact start of the recording, only
+   quiet follows it and it has words.
+4. In all other cases the STT thread transcribes the whole recording, as it does with `stt_incremental` off. Speech
+   after a pause is never lost.
+
+The answers, their order and the wait of `STT_AUDIO_HANDLE` do not change. An early transcription does not wait for the
+STT thread, and the STT thread waits `stt_incremental_wait_ms` at most for it.
+
+A recording of more than 5 minutes is not followed. Every 50 uploads, the log gets a line with counts:
+
+| Count | Uploads or early transcriptions |
+| :--- | :--- |
+| `streams` | Uploads that arrived in parts |
+| `speculations` | Early transcriptions that started |
+| `hits` | Uploads answered from an early transcription |
+| `speech_again` | Uploads with speech after the last early transcription |
+| `not_followed` | Uploads with no early transcription that matches |
+| `empty` | Early transcriptions with no words |
+| `failed` | Early transcriptions that failed or took too long |
+| `language_off` | Uploads in a language that is not followed |
+| `refused` | Uploads that the policies refused |
+| `backed_off` | Early transcriptions that did not start because of the pause after a slow or failed one |
+| `head_start_ms_total` | The audio, in milliseconds, that arrived after the start of the early transcriptions that were used |
+
+## Ordinary-message requests and threads
+
+hivemind-core offers each message of a client to the plugin before it puts the message on the agent bus. The plugin
+takes the five message types above, so another service on the agent bus does not answer them a second time.
+
+- Each client has one thread for STT requests and one thread for speech requests. Each thread keeps the order. A long
+  speech synthesis does not delay the next command.
+- One of these STT requests at a time uses the STT plugin, for all clients.
+- The waiting requests of one client can use 16 MiB on each of the two threads. A request that would pass this limit
+  gets the failure answer of its type at once. When nothing waits, one request of any size is accepted.
+- The answer goes to the connection that asked. When that connection closes, its waiting requests are dropped. A
+  `recognizer_loop:b64_audio` request still runs, unless the access key of the client is revoked.
+- A message that the client sends after `recognizer_loop:b64_audio` can reach the agent before the utterance. When the
+  order is important, use `STT_AUDIO_HANDLE`.
+
+This needs hivemind-core 5.4.22a1 or later. With an earlier release, the messages go on the agent bus. The plugin
+answers them from there, and another service on that bus can answer them too. The bus client gives
+`ovos.utterance.speak.b64` to the plugin as `speak:b64_audio`. The answer is then `speak:b64_audio.response`, and no
+`ovos.mic.listen` follows. This needs the `emit_legacy` setting of the bus client, which is on by default.
+
+## TTS
+
+The TTS engine runs one synthesis at a time, for all clients. A sentence in the TTS cache needs no engine and does not
+wait. A request goes before each prefetch that has not started.
+
+## Language
+
+The STT language of one recording is the first of these:
+
+1. `lang` of the request.
+2. The language that an audio transformer detects.
+3. The language of the STT plugin.
+
+The answer and the utterance carry that language. The session language of the client does not set it. The microphone
+stream uses the language of the STT plugin. Set `lang` in the `stt` block to choose it.
+
+A speech request uses `lang` of the message. Without it, the plugin uses the session language of the client.
 
 ---
-[Home](../README.md) · [Configuration →](configuration.md)
+
+[← Prev](configuration.md) · [Home](index.md) · [Next →](operations.md)

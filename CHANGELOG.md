@@ -1,5 +1,45 @@
 # Changelog
 
+## [2.3.3a2](https://github.com/JarbasHiveMind/hivemind-audio-binary-protocol/tree/2.3.3a2) (2026-12-25)
+
+[Full Changelog](https://github.com/JarbasHiveMind/hivemind-audio-binary-protocol/compare/2.3.3a1...2.3.3a2)
+
+**Merged pull requests:**
+
+- docs: rewrite the README and the docs folder [\#90](https://github.com/JarbasHiveMind/hivemind-audio-binary-protocol/pull/90) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [2.3.3a1](https://github.com/JarbasHiveMind/hivemind-audio-binary-protocol/tree/2.3.3a1) (2026-12-24)
+
+[Full Changelog](https://github.com/JarbasHiveMind/hivemind-audio-binary-protocol/compare/2.3.2a1...2.3.3a1)
+
+**Merged pull requests:**
+
+- fix: answer a speech request with the specification name only once [\#88](https://github.com/JarbasHiveMind/hivemind-audio-binary-protocol/pull/88) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [2.3.2a1](https://github.com/JarbasHiveMind/hivemind-audio-binary-protocol/tree/2.3.2a1) (2026-12-24)
+
+[Full Changelog](https://github.com/JarbasHiveMind/hivemind-audio-binary-protocol/compare/2.3.1a1...2.3.2a1)
+
+**Merged pull requests:**
+
+- fix: answer an audio request of a client only once [\#86](https://github.com/JarbasHiveMind/hivemind-audio-binary-protocol/pull/86) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [2.3.1a1](https://github.com/JarbasHiveMind/hivemind-audio-binary-protocol/tree/2.3.1a1) (2026-12-23)
+
+[Full Changelog](https://github.com/JarbasHiveMind/hivemind-audio-binary-protocol/compare/2.3.0a1...2.3.1a1)
+
+**Merged pull requests:**
+
+- fix: answer every audio request and inject no empty utterance [\#81](https://github.com/JarbasHiveMind/hivemind-audio-binary-protocol/pull/81) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [2.3.0a1](https://github.com/JarbasHiveMind/hivemind-audio-binary-protocol/tree/2.3.0a1) (2026-12-22)
+
+[Full Changelog](https://github.com/JarbasHiveMind/hivemind-audio-binary-protocol/compare/2.2.3a2...2.3.0a1)
+
+**Merged pull requests:**
+
+- feat: TTS prefetch and binary STT off the transport thread, by goldyfruit [\#79](https://github.com/JarbasHiveMind/hivemind-audio-binary-protocol/pull/79) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [2.2.3a2](https://github.com/JarbasHiveMind/hivemind-audio-binary-protocol/tree/2.2.3a2) (2026-11-13)
 
 [Full Changelog](https://github.com/JarbasHiveMind/hivemind-audio-binary-protocol/compare/2.2.3a1...2.2.3a2)

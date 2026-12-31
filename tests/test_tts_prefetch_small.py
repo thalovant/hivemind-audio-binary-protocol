@@ -1,10 +1,11 @@
-"""TTS prefetch: a reply sentence is synthesised when the hub forwards
+"""TTS prefetch: a reply sentence is synthesised when the server forwards
 ``speak``, and the client's ``speak:synth`` joins that synthesis.
 
 The TTS is a real ``ovos_plugin_manager`` TTS template whose ``get_tts``
 counts calls and can be held open, so each test checks how many times the
 engine ran.
 """
+import os
 import tempfile
 import threading
 import time
@@ -17,12 +18,12 @@ from ovos_bus_client.session import Session
 from ovos_plugin_manager.templates.tts import TTS, TTSContext
 from ovos_utils.fakebus import FakeBus
 
-from hivemind_audio_binary_protocol import protocol
 from hivemind_audio_binary_protocol.protocol import AudioBinaryProtocol, PluginOptions
 
 PEER = "Thalovant Mini AB12::mini-session"
 SENTENCE = "Il est trois heures dix, Zoé Bérubé."
 OTHER = "Il fera beau à Saint-Zoé-des-Neiges."
+THIRD = "La porte du garage est fermée."
 
 
 class CountingTTS(TTS):
@@ -139,44 +140,24 @@ def test_failed_synthesis_falls_back_to_a_direct_call(cache_dir: str) -> None:
     assert len(client.sent) == 1
 
 
-def test_a_request_never_waits_behind_another_sentences_prefetch(cache_dir: str) -> None:
+def test_a_request_goes_before_a_queued_prefetch_and_never_beside_a_running_one(cache_dir: str) -> None:
     tts = CountingTTS(cache_dir)
     tts.gate.clear()
     client = Client()
     proto = make_protocol(tts, client)
     proto.agent_protocol.bus.emit(speak())  # runs, held open by the gate
     wait_for(lambda: tts.calls == [SENTENCE])
-    proto.agent_protocol.bus.emit(speak(OTHER))  # queued behind it
+    proto.agent_protocol.bus.emit(speak(THIRD))  # queued behind it
     wait_for(lambda: len(proto.tts_handler.synths) == 2)
     asker = threading.Thread(target=proto.handle_speak_synth, args=(synth(OTHER),))
     asker.start()
-    # the queued prefetch is cancelled and the request synthesises at once
-    wait_for(lambda: tts.calls == [SENTENCE, OTHER])
-    assert len(proto.tts_handler.synths) == 1
+    time.sleep(0.2)
+    assert tts.calls == [SENTENCE], "a second call entered the engine"
     tts.gate.set()
     asker.join(10)
     assert len(client.sent) == 1
     wait_for(lambda: not proto.tts_handler.synths)
-    assert tts.calls == [SENTENCE, OTHER]  # the cancelled prefetch never ran
-
-
-def test_the_prefetches_waiting_behind_a_slow_synthesis_are_bounded(cache_dir: str) -> None:
-    tts = CountingTTS(cache_dir)
-    tts.gate.clear()  # the synthesis in the one worker is slow
-    client = Client()
-    proto = make_protocol(tts, client)
-    limit = protocol.MAX_PENDING_PREFETCH
-    sentences = [f"{SENTENCE} {i}" for i in range(limit + 4)]
-    for sentence in sentences:
-        proto.agent_protocol.bus.emit(speak(sentence))
-    wait_for(lambda: len(tts.calls) == 1)
-    time.sleep(0.2)
-    assert len(proto.tts_handler.synths) == limit, "the queue of prefetches is not bounded"
-
-    skipped = sentences[-1]  # no prefetch for it: speak:synth still synthesises it on its own
-    tts.gate.set()
-    proto.handle_speak_synth(synth(skipped))
-    assert len(client.sent) == 1 and skipped in tts.calls
+    assert tts.calls == [SENTENCE, OTHER, THIRD]
 
 
 def test_no_prefetch_for_a_client_not_allowed_speak_synth(cache_dir: str) -> None:
@@ -197,3 +178,129 @@ def test_prefetch_is_off_unless_switched_on(cache_dir: str) -> None:
     proto.handle_speak_synth(synth())  # still answered, as on dev
     assert tts.calls == [SENTENCE]
     assert len(client.sent) == 1
+
+
+class SlowDialogTransformer:
+    """A rewriter that takes as long as a call to a language model."""
+    name = "slow-rewriter"
+    priority = 50
+
+    def __init__(self) -> None:
+        self.calls: List[str] = []
+
+    def transform(self, dialog: str, context: Optional[dict] = None) -> Tuple[str, dict]:
+        self.calls.append(dialog)
+        time.sleep(0.5)
+        return dialog + " Voilà.", context or {}
+
+
+def test_no_prefetch_while_a_dialog_transformer_is_loaded(cache_dir: str) -> None:
+    tts = CountingTTS(cache_dir)
+    proto = make_protocol(tts, Client())
+    rewriter = SlowDialogTransformer()
+    proto.dialog_transformers.loaded_plugins[rewriter.name] = rewriter
+    start = time.monotonic()
+    proto.agent_protocol.bus.emit(speak())
+    assert time.monotonic() - start < 0.25, "the speak handler waited for the transformer"
+    proto.handle_speak_synth(synth())
+    assert rewriter.calls == [SENTENCE]
+    assert tts.calls == [SENTENCE + " Voilà."]
+
+
+def test_a_second_speak_keeps_the_running_prefetch(cache_dir: str) -> None:
+    tts = CountingTTS(cache_dir)
+    tts.gate.clear()
+    client = Client()
+    proto = make_protocol(tts, client)
+    proto.agent_protocol.bus.emit(speak())
+    wait_for(lambda: tts.calls)
+    running = dict(proto.tts_handler.synths)
+    proto.agent_protocol.bus.emit(speak())
+    assert proto.tts_handler.synths == running, "the second speak replaced the running synthesis"
+    asker = threading.Thread(target=proto.handle_speak_synth, args=(synth(),))
+    asker.start()
+    time.sleep(0.2)
+    assert tts.calls == [SENTENCE], "the request started a second synthesis beside the running one"
+    tts.gate.set()
+    asker.join(10)
+    assert tts.calls == [SENTENCE]
+    assert len(client.sent) == 1
+
+
+def test_prefetch_when_destination_is_one_peer_string(cache_dir: str) -> None:
+    tts = CountingTTS(cache_dir)
+    proto = make_protocol(tts, Client())
+    reply = speak()
+    reply.context["destination"] = PEER  # the form Message.reply produces
+    proto.agent_protocol.bus.emit(reply)
+    wait_for(lambda: tts.calls == [SENTENCE])
+
+
+def test_no_prefetch_with_the_tts_cache_off(cache_dir: str) -> None:
+    tts = CountingTTS(cache_dir)
+    tts.enable_cache = False
+    client = Client()
+    proto = make_protocol(tts, client)
+    proto.agent_protocol.bus.emit(speak())
+    time.sleep(0.2)  # a prefetch would have finished
+    proto.handle_speak_synth(synth())
+    assert tts.calls == [SENTENCE]
+    assert len(client.sent) == 1
+
+
+@pytest.mark.parametrize("second_listener", [False, True])
+def test_a_queued_prefetch_runs_only_while_somebody_can_still_ask(cache_dir: str, second_listener: bool) -> None:
+    tts = CountingTTS(cache_dir)
+    tts.gate.clear()
+    client, other = Client(), Client()
+    proto = make_protocol(tts, client)
+    proto.hm_protocol.clients["other::1"] = other
+    proto.agent_protocol.bus.emit(speak())  # runs, held open by the gate
+    wait_for(lambda: tts.calls)
+    proto.agent_protocol.bus.emit(speak(OTHER))  # queued behind it
+    if second_listener:
+        reply = speak(OTHER)
+        reply.context["destination"] = "other::1"
+        proto.agent_protocol.bus.emit(reply)
+    del proto.hm_protocol.clients[PEER]  # disconnected
+    tts.gate.set()
+    wait_for(lambda: not proto.tts_handler.synths)
+    assert tts.calls == ([SENTENCE, OTHER] if second_listener else [SENTENCE])
+
+
+def test_a_cached_sentence_does_not_wait_for_a_running_synthesis(cache_dir: str) -> None:
+    tts = CountingTTS(cache_dir)
+    client = Client()
+    proto = make_protocol(tts, client)
+    proto.handle_speak_synth(synth(OTHER))  # now cached
+    tts.gate.clear()
+    proto.agent_protocol.bus.emit(speak())  # runs, held open by the gate
+    wait_for(lambda: tts.calls == [OTHER, SENTENCE])
+    asker = threading.Thread(target=proto.handle_speak_synth, args=(synth(OTHER),), daemon=True)
+    asker.start()
+    asker.join(2)
+    answered = not asker.is_alive()
+    tts.gate.set()
+    asker.join(10)
+    assert answered, "cached audio waited for the engine"
+    assert len(client.sent) == 2
+    assert tts.calls == [OTHER, SENTENCE]
+
+
+def test_a_cached_sentence_whose_file_is_gone_waits_for_the_engine(cache_dir: str) -> None:
+    tts = CountingTTS(cache_dir)
+    client = Client()
+    proto = make_protocol(tts, client)
+    proto.handle_speak_synth(synth(OTHER))
+    os.remove(proto.get_tts(synth(OTHER)))  # evicted from disk
+    tts.gate.clear()
+    proto.agent_protocol.bus.emit(speak())
+    wait_for(lambda: tts.calls == [OTHER, SENTENCE])
+    asker = threading.Thread(target=proto.handle_speak_synth, args=(synth(OTHER),), daemon=True)
+    asker.start()
+    time.sleep(0.2)
+    assert tts.calls == [OTHER, SENTENCE], "a second call entered the engine"
+    tts.gate.set()
+    asker.join(10)
+    assert tts.calls == [OTHER, SENTENCE, OTHER]
+    assert len(client.sent) == 2
