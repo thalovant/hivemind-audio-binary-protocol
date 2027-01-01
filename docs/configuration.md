@@ -71,7 +71,8 @@ The fallback applies to the whole block. When the block is absent or empty, the 
 | `hotwords` | `hotwords` |
 
 In this case the plugin also takes the plugin names from each `*_transformers` section of `mycroft.conf`.
-`tts_prefetch`, `stt_incremental` and `early_skill` stay `false`.
+`tts_prefetch`, `stt_incremental` and `early_skill` stay `false`, unless `HIVEMIND_AUDIO_STT_INCREMENTAL`
+turns the early transcription on. It stays off with audio transformers in either case.
 
 A block with one key or more gets no such fallback for `stt`, `tts` and `vad`. When one of the three is absent, the
 plugin does not start. `wake_word` and `hotwords` are different: the plugin reads each one from `mycroft.conf` when the
