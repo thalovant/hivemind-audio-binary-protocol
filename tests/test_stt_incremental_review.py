@@ -3,6 +3,7 @@
 The audio is noise made by ``tests.test_stt_incremental``; no speech, no real names.
 """
 import struct
+import threading
 from concurrent.futures import Future
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -58,6 +59,34 @@ def test_an_admitted_stream_goes_on_speculating():
     engine.on_partial("peer", Board.frame(FIRST), client)
     _second_pause(engine, client)
     assert engine.stats["speculations"] == 2 and len(asked) == 2
+
+
+# -- the limit of speculations in flight -----------------------------------------------------------------------------
+
+def test_connections_on_several_threads_stay_within_the_limit():
+    together = threading.Barrier(4)
+    release = threading.Event()
+
+    def admit(client, audio):  # all four are past the first check of the limit before one of them starts
+        together.wait(timeout=5)
+        return True
+
+    def transcribe(audio, sample_rate, sample_width, lang):
+        release.wait(timeout=5)
+        return "text"
+
+    engine = IncrementalSTT(transcribe, admit=admit, max_pending=2)
+    threads = [threading.Thread(target=engine.on_partial, args=(f"peer-{i}", Board.frame(FIRST), object()))
+               for i in range(4)]
+    try:
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+        assert engine.stats["speculations"] == 2 and engine._pending == 2
+        assert sum(len(engine._streams[f"peer-{i}"].specs) for i in range(4)) == 2
+    finally:
+        release.set()
 
 
 # -- the tail after a speculation: only quiet --------------------------------------------------------------------------

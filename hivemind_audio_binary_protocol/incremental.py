@@ -433,10 +433,12 @@ class IncrementalSTT:
                 stream.ignored = True
                 self.stats["refused"] += 1
                 return
+        with self._lock:  # the check above is only a fast path: another connection can take the last place meanwhile
+            if self._pending >= self.max_pending:
+                return
+            self._pending += 1
         stream.armed = False
         md = stream.header.metadata
-        with self._lock:
-            self._pending += 1
         self.stats["speculations"] += 1
         future = self._pool.submit(self._run, audio, md.get("lang"))
         stream.specs.append(Speculation(audio, future))

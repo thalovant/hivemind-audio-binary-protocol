@@ -140,7 +140,7 @@ A recording of more than 5 minutes is not followed. Every 50 uploads, the log ge
 | `streams` | Uploads that arrived in parts |
 | `speculations` | Early transcriptions that started |
 | `hits` | Uploads answered from an early transcription |
-| `speech_again` | Uploads with speech after the last early transcription |
+| `speech_again` | Uploads with speech after the last early transcription, or with a quiet end longer than `stt_incremental_max_tail_ms` |
 | `not_followed` | Uploads with no early transcription that matches |
 | `empty` | Early transcriptions with no words |
 | `failed` | Early transcriptions that failed or took too long |
